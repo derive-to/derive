@@ -5,7 +5,8 @@ import { useDocumentTitle } from "@/lib/use-document-title"
 import { DashboardsIndex } from "@/pages/dashboards"
 
 // Numbers about the workspace, kept current: the built-in Publishing dashboard and any the
-// workspace makes (derive-dashboards, on Postgres instances).
+// workspace makes (derive-dashboards, on Postgres instances). The screen lives at /dash:
+// derive.to/dashboards is the public site's page for the Derive Dashboards library.
 function DashboardsPage() {
   useDocumentTitle("Dashboards")
   return (
@@ -16,6 +17,6 @@ function DashboardsPage() {
   )
 }
 
-export const Route = createFileRoute("/dashboards/")({
+export const Route = createFileRoute("/dash/")({
   component: DashboardsPage,
 })

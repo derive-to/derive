@@ -65,8 +65,8 @@ export function DashboardsIndex() {
   return (
     <DashboardsShell>
       <DashboardList
-        onOpen={(id) => void navigate({ to: "/dashboards/$id", params: { id } })}
-        linkFor={(id) => `${window.location.origin}/dashboards/${encodeURIComponent(id)}`}
+        onOpen={(id) => void navigate({ to: "/dash/$id", params: { id } })}
+        linkFor={(id) => `${window.location.origin}/dash/${encodeURIComponent(id)}`}
       />
     </DashboardsShell>
   )

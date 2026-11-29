@@ -14,7 +14,7 @@ const SPA_EXACT = new Set([
   "/agents",
   "/brandprint",
   "/chat",
-  "/dashboards",
+  "/dash",
   "/favorites",
   "/feedback",
   "/following",
@@ -36,8 +36,12 @@ const SPA_EXACT = new Set([
   "/welcome",
 ])
 
+// The app's dashboards live at /dash and /dash/<id>. Bare /dashboards is not here on
+// purpose: it is the public site's page for the Derive Dashboards library, so it falls
+// through to the SITE upstream like /pricing. /dashboards/<id> stays, as a client redirect
+// for links copied before the move.
 const oneSegment =
-  /^\/(?:tasks|agents|artifacts|claim|collections|contexts|dashboards|join|papers|settings|template-libraries|templates|users)\/[^/]+$/
+  /^\/(?:tasks|agents|artifacts|claim|collections|contexts|dash|dashboards|join|papers|settings|template-libraries|templates|users)\/[^/]+$/
 const invite = /^\/invite\/(?:(?:a|c)\/)?[^/]+$/
 
 export const isSpaPath = (path: string): boolean => {

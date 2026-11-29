@@ -152,7 +152,7 @@ function NavItem({
   icon: IconName
   label: string
   count?: number
-  to: "/agents" | "/inbox" | "/skills" | "/chat" | "/dashboards"
+  to: "/agents" | "/inbox" | "/skills" | "/chat" | "/dash"
   active: boolean
   testId?: string
 }) {
@@ -460,8 +460,8 @@ export function NavRail() {
                 <NavItem
                   icon="insights"
                   label="Dashboards"
-                  to="/dashboards"
-                  active={loc.pathname.startsWith("/dashboards")}
+                  to="/dash"
+                  active={loc.pathname === "/dash" || loc.pathname.startsWith("/dash/")}
                   testId="nav-dashboards"
                 />
               ) : null}

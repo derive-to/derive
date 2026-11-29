@@ -65,6 +65,9 @@ describe("serve-web: SPA vs API path contract", () => {
       "/artifacts/a1b2c3d4",
       "/claim/token",
       "/collections/collection-id",
+      "/dash",
+      "/dash/default:publishing",
+      "/dashboards/default:publishing", // a link from before the move; the client redirects
       "/papers/ctx_paper",
       "/invite/token",
       "/invite/a/token",
@@ -79,6 +82,7 @@ describe("serve-web: SPA vs API path contract", () => {
     for (const path of [
       "/artifacts",
       "/collections",
+      "/dashboards", // the public site's page for the Derive Dashboards library
       "/invite/a/b/c",
       "/users",
       "/unknown",
@@ -115,6 +119,8 @@ describe("serve-web: navigations the app does not own go to the site upstream", 
       return new Response("SITE PRICING", {
         headers: { "Content-Type": "text/html", "Cache-Control": "public, max-age=300" },
       })
+    if (path === "/dashboards")
+      return new Response("SITE DASHBOARDS", { headers: { "Content-Type": "text/html" } })
     if (path === "/.well-known/security.txt")
       return new Response("Contact: mailto:security@x", {
         headers: { "Content-Type": "text/plain" },
@@ -138,6 +144,19 @@ describe("serve-web: navigations the app does not own go to the site upstream", 
 
     const sec = await app(true).request("/.well-known/security.txt")
     expect(await sec.text()).toContain("Contact: mailto:security@x")
+  })
+
+  it("gives /dashboards to the site, and keeps the app's own dashboards at /dash", async () => {
+    // The public page for the Derive Dashboards library has the name; the app's screen moved.
+    expect(await (await app(true).request("/dashboards")).text()).toBe("SITE DASHBOARDS")
+    expect(await (await app(true).request("/dash")).text()).toContain("SHELL_MARKER")
+    expect(await (await app(true).request("/dash/default:publishing")).text()).toContain(
+      "SHELL_MARKER",
+    )
+    // A link to one dashboard from before the move reaches the client, which redirects it.
+    expect(await (await app(true).request("/dashboards/default:publishing")).text()).toContain(
+      "SHELL_MARKER",
+    )
   })
 
   it("lets the site answer unknown paths with its own 404 page", async () => {
