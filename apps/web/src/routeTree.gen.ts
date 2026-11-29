@@ -35,7 +35,8 @@ import { Route as ArtifactsRefRouteImport } from './routes/artifacts.$ref'
 import { Route as ClaimTokenRouteImport } from './routes/claim.$token'
 import { Route as CollectionsIdRouteImport } from './routes/collections.$id'
 import { Route as ContextsIdRouteImport } from './routes/contexts.$id'
-import { Route as DashboardsIndexRouteImport } from './routes/dashboards.index'
+import { Route as DashIndexRouteImport } from './routes/dash.index'
+import { Route as DashIdRouteImport } from './routes/dash.$id'
 import { Route as DashboardsIdRouteImport } from './routes/dashboards.$id'
 import { Route as InviteTokenRouteImport } from './routes/invite.$token'
 import { Route as JoinTokenRouteImport } from './routes/join.$token'
@@ -182,9 +183,14 @@ const ContextsIdRoute = ContextsIdRouteImport.update({
   path: '/contexts/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
-const DashboardsIndexRoute = DashboardsIndexRouteImport.update({
-  id: '/dashboards/',
-  path: '/dashboards/',
+const DashIndexRoute = DashIndexRouteImport.update({
+  id: '/dash/',
+  path: '/dash/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DashIdRoute = DashIdRouteImport.update({
+  id: '/dash/$id',
+  path: '/dash/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
 const DashboardsIdRoute = DashboardsIdRouteImport.update({
@@ -289,6 +295,7 @@ export interface FileRoutesByFullPath {
   '/claim/$token': typeof ClaimTokenRoute
   '/collections/$id': typeof CollectionsIdRoute
   '/contexts/$id': typeof ContextsIdRoute
+  '/dash/$id': typeof DashIdRoute
   '/dashboards/$id': typeof DashboardsIdRoute
   '/invite/$token': typeof InviteTokenRoute
   '/join/$token': typeof JoinTokenRoute
@@ -300,7 +307,7 @@ export interface FileRoutesByFullPath {
   '/templates/$ref': typeof TemplatesRefRoute
   '/users/$handle': typeof UsersHandleRoute
   '/agents/': typeof AgentsIndexRoute
-  '/dashboards/': typeof DashboardsIndexRoute
+  '/dash/': typeof DashIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/template-libraries/': typeof TemplateLibrariesIndexRoute
   '/templates/': typeof TemplatesIndexRoute
@@ -332,6 +339,7 @@ export interface FileRoutesByTo {
   '/claim/$token': typeof ClaimTokenRoute
   '/collections/$id': typeof CollectionsIdRoute
   '/contexts/$id': typeof ContextsIdRoute
+  '/dash/$id': typeof DashIdRoute
   '/dashboards/$id': typeof DashboardsIdRoute
   '/invite/$token': typeof InviteTokenRoute
   '/join/$token': typeof JoinTokenRoute
@@ -343,7 +351,7 @@ export interface FileRoutesByTo {
   '/templates/$ref': typeof TemplatesRefRoute
   '/users/$handle': typeof UsersHandleRoute
   '/agents': typeof AgentsIndexRoute
-  '/dashboards': typeof DashboardsIndexRoute
+  '/dash': typeof DashIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/template-libraries': typeof TemplateLibrariesIndexRoute
   '/templates': typeof TemplatesIndexRoute
@@ -377,6 +385,7 @@ export interface FileRoutesById {
   '/claim/$token': typeof ClaimTokenRoute
   '/collections/$id': typeof CollectionsIdRoute
   '/contexts/$id': typeof ContextsIdRoute
+  '/dash/$id': typeof DashIdRoute
   '/dashboards/$id': typeof DashboardsIdRoute
   '/invite/$token': typeof InviteTokenRoute
   '/join/$token': typeof JoinTokenRoute
@@ -388,7 +397,7 @@ export interface FileRoutesById {
   '/templates/$ref': typeof TemplatesRefRoute
   '/users/$handle': typeof UsersHandleRoute
   '/agents/': typeof AgentsIndexRoute
-  '/dashboards/': typeof DashboardsIndexRoute
+  '/dash/': typeof DashIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/template-libraries/': typeof TemplateLibrariesIndexRoute
   '/templates/': typeof TemplatesIndexRoute
@@ -423,6 +432,7 @@ export interface FileRouteTypes {
     | '/claim/$token'
     | '/collections/$id'
     | '/contexts/$id'
+    | '/dash/$id'
     | '/dashboards/$id'
     | '/invite/$token'
     | '/join/$token'
@@ -434,7 +444,7 @@ export interface FileRouteTypes {
     | '/templates/$ref'
     | '/users/$handle'
     | '/agents/'
-    | '/dashboards/'
+    | '/dash/'
     | '/settings/'
     | '/template-libraries/'
     | '/templates/'
@@ -466,6 +476,7 @@ export interface FileRouteTypes {
     | '/claim/$token'
     | '/collections/$id'
     | '/contexts/$id'
+    | '/dash/$id'
     | '/dashboards/$id'
     | '/invite/$token'
     | '/join/$token'
@@ -477,7 +488,7 @@ export interface FileRouteTypes {
     | '/templates/$ref'
     | '/users/$handle'
     | '/agents'
-    | '/dashboards'
+    | '/dash'
     | '/settings'
     | '/template-libraries'
     | '/templates'
@@ -510,6 +521,7 @@ export interface FileRouteTypes {
     | '/claim/$token'
     | '/collections/$id'
     | '/contexts/$id'
+    | '/dash/$id'
     | '/dashboards/$id'
     | '/invite/$token'
     | '/join/$token'
@@ -521,7 +533,7 @@ export interface FileRouteTypes {
     | '/templates/$ref'
     | '/users/$handle'
     | '/agents/'
-    | '/dashboards/'
+    | '/dash/'
     | '/settings/'
     | '/template-libraries/'
     | '/templates/'
@@ -555,6 +567,7 @@ export interface RootRouteChildren {
   ClaimTokenRoute: typeof ClaimTokenRoute
   CollectionsIdRoute: typeof CollectionsIdRoute
   ContextsIdRoute: typeof ContextsIdRoute
+  DashIdRoute: typeof DashIdRoute
   DashboardsIdRoute: typeof DashboardsIdRoute
   InviteTokenRoute: typeof InviteTokenRoute
   JoinTokenRoute: typeof JoinTokenRoute
@@ -565,7 +578,7 @@ export interface RootRouteChildren {
   TemplatesRefRoute: typeof TemplatesRefRoute
   UsersHandleRoute: typeof UsersHandleRoute
   AgentsIndexRoute: typeof AgentsIndexRoute
-  DashboardsIndexRoute: typeof DashboardsIndexRoute
+  DashIndexRoute: typeof DashIndexRoute
   TemplateLibrariesIndexRoute: typeof TemplateLibrariesIndexRoute
   TemplatesIndexRoute: typeof TemplatesIndexRoute
   InviteATokenRoute: typeof InviteATokenRoute
@@ -756,11 +769,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ContextsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/dashboards/': {
-      id: '/dashboards/'
-      path: '/dashboards'
-      fullPath: '/dashboards/'
-      preLoaderRoute: typeof DashboardsIndexRouteImport
+    '/dash/': {
+      id: '/dash/'
+      path: '/dash'
+      fullPath: '/dash/'
+      preLoaderRoute: typeof DashIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/dash/$id': {
+      id: '/dash/$id'
+      path: '/dash/$id'
+      fullPath: '/dash/$id'
+      preLoaderRoute: typeof DashIdRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/dashboards/$id': {
@@ -911,6 +931,7 @@ const rootRouteChildren: RootRouteChildren = {
   ClaimTokenRoute: ClaimTokenRoute,
   CollectionsIdRoute: CollectionsIdRoute,
   ContextsIdRoute: ContextsIdRoute,
+  DashIdRoute: DashIdRoute,
   DashboardsIdRoute: DashboardsIdRoute,
   InviteTokenRoute: InviteTokenRoute,
   JoinTokenRoute: JoinTokenRoute,
@@ -921,7 +942,7 @@ const rootRouteChildren: RootRouteChildren = {
   TemplatesRefRoute: TemplatesRefRoute,
   UsersHandleRoute: UsersHandleRoute,
   AgentsIndexRoute: AgentsIndexRoute,
-  DashboardsIndexRoute: DashboardsIndexRoute,
+  DashIndexRoute: DashIndexRoute,
   TemplateLibrariesIndexRoute: TemplateLibrariesIndexRoute,
   TemplatesIndexRoute: TemplatesIndexRoute,
   InviteATokenRoute: InviteATokenRoute,

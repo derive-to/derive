@@ -1,18 +1,10 @@
-import { createFileRoute } from "@tanstack/react-router"
-import { PageShell } from "@/components/shared/page-shell"
-import { useDocumentTitle } from "@/lib/use-document-title"
-import { DashboardView } from "@/pages/dashboards"
+import { createFileRoute, redirect } from "@tanstack/react-router"
 
-function DashboardPage() {
-  const { id } = Route.useParams()
-  useDocumentTitle("Dashboard")
-  return (
-    <PageShell width="full">
-      <DashboardView id={id} />
-    </PageShell>
-  )
-}
-
+// The app's dashboards moved to /dash when /dashboards became the public site's page for
+// the Derive Dashboards library. A link to one dashboard copied before the move still
+// opens it.
 export const Route = createFileRoute("/dashboards/$id")({
-  component: DashboardPage,
+  beforeLoad: (args) => {
+    throw redirect({ to: "/dash/$id", params: { id: args.params.id }, replace: true })
+  },
 })
