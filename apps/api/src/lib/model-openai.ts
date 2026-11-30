@@ -131,14 +131,25 @@ export const openAiCompatModel = (opts: OpenAiCompatOptions): AgentLoopInput["ca
   if (new URL(opts.baseUrl).hostname === "api.openai.com") {
     const provider = createOpenAI({
       apiKey: opts.apiKey,
-      baseURL: opts.baseUrl,
+      baseURL: withoutTrailingSlashes(opts.baseUrl),
       ...(opts.fetchImpl ? { fetch: opts.fetchImpl } : {}),
     })
     return turnFor({
       model: provider.responses(opts.model.replace(/^openai\//, "")),
       maxTokens: opts.maxTokens,
+      // OpenAI Responses defaults omitted `strict` on function tools to `true` (and
+      // `strictJsonSchema: false` in `@ai-sdk/openai` only affects structured outputs, not tools),
+      // which rejects non-strict schemas such as optional fields and `z.record` (`propertyNames`).
+      strictTools: false,
       providerOptions: {
-        openai: { reasoningEffort: "medium", store: false, strictJsonSchema: false },
+        openai: {
+          reasoningEffort: "medium",
+          // `@ai-sdk/openai` defaults `reasoning.summary` to `"detailed"` whenever `reasoningEffort`
+          // is set, which returns HTTP 400 on unverified OpenAI orgs and requests unused summaries.
+          reasoningSummary: null,
+          store: false,
+          strictJsonSchema: false,
+        },
       },
       // Estimate standard token cost so the existing run budget still applies.
       price: opts.model.replace(/^openai\//, "") === "gpt-6-luna" ? priceLuna : () => null,
