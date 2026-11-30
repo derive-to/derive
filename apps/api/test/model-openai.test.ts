@@ -132,8 +132,21 @@ describe("direct OpenAI Luna", () => {
     expect(result.costUsd).toBeCloseTo(0.0000052)
     expect(urls).toEqual(["https://api.openai.com/v1/responses"])
     expect(seen[0]?.model).toBe("gpt-6-luna")
-    expect(seen[0]?.reasoning).toMatchObject({ effort: "medium" })
+    expect(seen[0]?.reasoning).toEqual({ effort: "medium" })
     expect(seen[0]?.store).toBe(false)
+    expect(seen[0]?.tools).toEqual([
+      {
+        type: "function",
+        name: "find",
+        description: "Find an artifact",
+        parameters: {
+          type: "object",
+          properties: { query: { type: "string" } },
+          required: ["query"],
+        },
+        strict: false,
+      },
+    ])
     expect(seen[0]?.provider).toBeUndefined()
     expect(result.toolUses).toEqual([{ id: "call_local", name: "find", input: { query: "Atlas" } }])
   })

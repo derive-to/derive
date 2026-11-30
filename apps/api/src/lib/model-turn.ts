@@ -67,13 +67,14 @@ const schemaOf = (params: Record<string, unknown> | undefined): JsonSchemaArg =>
     ? params
     : { type: "object", properties: params ?? {} }) as JsonSchemaArg
 
-const asTools = (tools: LoopTool[]): ToolSet =>
+const asTools = (tools: LoopTool[], strict?: boolean): ToolSet =>
   Object.fromEntries(
     tools.map((t) => [
       t.name,
       {
         description: t.description,
         inputSchema: jsonSchema(schemaOf(t.params), { validate: passThrough }),
+        ...(strict !== undefined ? { strict } : {}),
       },
     ]),
   )
@@ -159,6 +160,10 @@ export interface TurnOptions {
   model: LanguageModel
   maxTokens?: number
   providerOptions?: Parameters<typeof generateText>[0]["providerOptions"]
+  /** Forwarded to each function tool definition. Needed for OpenAI Responses, where omitted
+   *  `strict` defaults to strict-mode validation and `strictJsonSchema: false` only affects
+   *  structured outputs; left unset on generic `/chat/completions` gateways. */
+  strictTools?: boolean
   price: PriceTurn
   /** Anthropic's Messages API has a different SSE shape and no watcher on the lanes it serves, so
    *  that provider opts out and answers whole — which the `callModel` contract explicitly allows. */
@@ -173,7 +178,7 @@ export const turnFor = (opts: TurnOptions): AgentLoopInput["callModel"] => {
       messages: [{ role: "system" as const, content: system }, ...messages],
       allowSystemInMessages: true,
       maxOutputTokens: opts.maxTokens ?? 8_000,
-      ...(tools.length ? { tools: asTools(tools) } : {}),
+      ...(tools.length ? { tools: asTools(tools, opts.strictTools) } : {}),
       repairToolCall: emptyInput,
       // The loop owns retries and failure classification, so the SDK must not silently re-ask
       // and turn one 429 into three.
