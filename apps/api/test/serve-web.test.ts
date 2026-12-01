@@ -83,6 +83,9 @@ describe("serve-web: SPA vs API path contract", () => {
       "/artifacts",
       "/collections",
       "/dashboards", // the public site's page for the Derive Dashboards library
+      "/dashboards/docs", // and the first page of its docs, which is no dashboard's id
+      "/dashboards/docs/",
+      "/dashboards/docs/quickstart",
       "/invite/a/b/c",
       "/users",
       "/unknown",

@@ -44,8 +44,14 @@ const oneSegment =
   /^\/(?:tasks|agents|artifacts|claim|collections|contexts|dash|dashboards|join|papers|settings|template-libraries|templates|users)\/[^/]+$/
 const invite = /^\/invite\/(?:(?:a|c)\/)?[^/]+$/
 
+// Paths that look like one of the client's but belong to the public site. /dashboards/docs
+// is the first page of the Derive Dashboards library's docs, never a dashboard's id; the
+// pages under it (/dashboards/docs/quickstart) have two segments and already fall through.
+const SITE_OWNED = new Set(["/dashboards/docs"])
+
 export const isSpaPath = (path: string): boolean => {
   const normalized = path.length > 1 ? path.replace(/\/$/, "") : path
+  if (SITE_OWNED.has(normalized)) return false
   return SPA_EXACT.has(normalized) || oneSegment.test(normalized) || invite.test(normalized)
 }
 
