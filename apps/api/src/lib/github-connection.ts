@@ -1,6 +1,11 @@
 import { createHash } from "node:crypto"
 import type { AgentRecord, ConnectionRecord, MetaStore, NewConnection } from "@derive/core"
-import { parseConnectionIds, spendableConnections } from "./broker"
+import {
+  bearerFor,
+  GitHubRepositoryRefused,
+  parseConnectionIds,
+  spendableConnections,
+} from "./broker"
 
 const connectionId = (orgId: string, installationId: string): string =>
   `conn_gh_${createHash("sha256").update(`${orgId}\0${installationId}`).digest("hex").slice(0, 24)}`
@@ -79,8 +84,9 @@ export async function upsertGithubConnection(
  * Judged by the installation's account rather than by a live repository list, because that is
  * what the task's checkout does (routes/jobs.ts, /git) and a check that is stricter or looser
  * than the checkout would refuse work that runs, or accept work that cannot. An installation
- * limited to selected repositories is the one case this admits and the checkout then refuses,
- * with GitHub's own answer.
+ * limited to selected repositories, or a name with no repository behind it, is what this admits
+ * and the checkout then refuses, with GitHub's own answer. Where a model proposed the name, ask
+ * GitHub first (githubReaches).
  */
 export const githubConnectionFor = async (
   meta: MetaStore,
@@ -97,4 +103,25 @@ export const githubConnectionFor = async (
   return (
     bound.find((cn) => cn.kind === "github_app" && cn.scopes_label?.toLowerCase() === owner) ?? null
   )
+}
+
+/**
+ * Whether GitHub gives `cn` a token for `owner/name`, asked exactly as the checkout asks: a
+ * contents-read installation token scoped to that one repository. `false` is GitHub refusing
+ * that repository. `null` is GitHub not answering the question (no App on this instance, a rate
+ * limit, an outage), which is evidence of nothing and must not be read as either answer.
+ */
+export const githubReaches = async (
+  meta: MetaStore,
+  cn: ConnectionRecord,
+  repository: string,
+  encryptionKey: string,
+): Promise<boolean | null> => {
+  const name = repository.split("@")[0]?.split("/")[1] ?? ""
+  try {
+    await bearerFor(meta, cn, encryptionKey, "contents-read", name)
+    return true
+  } catch (error) {
+    return error instanceof GitHubRepositoryRefused ? false : null
+  }
 }

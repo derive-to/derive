@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto"
+import { createHmac, generateKeyPairSync } from "node:crypto"
 import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -622,7 +622,7 @@ describe("@Derive in Slack hands work to a workspace agent", () => {
       kind: "github_app",
       broker: "none",
       toolkit: "github",
-      broker_ref: "inst_1",
+      broker_ref: "55001",
       scopes_label: "acme",
       status: "active",
     })
@@ -1019,7 +1019,7 @@ describe("@Derive in Slack hands work to a workspace agent", () => {
     expect(toolResults(t.calls[1] as Call).at(-1)).toMatch(/once per turn/)
   })
 
-  it("refuses an agent off the list or paused or unshared mid-turn, and starts without a checkout for a repository it cannot reach", async () => {
+  it("refuses an agent off the list or paused or unshared mid-turn, or a repository GitHub refuses its source, and starts without a checkout for one no source reaches", async () => {
     const t = await setup("ho-refuse", { link: "oauth" })
     const lastResult = () => toolResults(t.calls.at(-1) as Call).at(-1)
 
@@ -1043,13 +1043,65 @@ describe("@Derive in Slack hands work to a workspace agent", () => {
     // repository (a different codebase) must not stand in for the one asked about.
     expect(JSON.parse(unreached?.meta_json ?? "{}").repo).toBeUndefined()
 
+    // A name under the account the agent's source IS installed on, which GitHub will not give
+    // it: the model built "acme/app" from a short name. Asked of GitHub now, and refused while
+    // the person can still say which repository they mean, instead of starting a job that
+    // fails at its checkout. A name GitHub does give still checks out.
+    const { privateKey } = generateKeyPairSync("rsa", {
+      modulusLength: 2048,
+      privateKeyEncoding: { type: "pkcs1", format: "pem" },
+      publicKeyEncoding: { type: "spki", format: "pem" },
+    })
+    await t.meta.setGithubApp({
+      id: "default",
+      app_id: "1",
+      slug: "derive-test",
+      client_id: "Iv1.x",
+      client_secret: encryptSecret("cs", KEY),
+      private_key: encryptSecret(privateKey, KEY),
+      created_at: "2026-06-15T00:00:00.000Z",
+    })
+    const slack = globalThis.fetch
+    vi.stubGlobal("fetch", async (url: string | URL, init?: RequestInit) => {
+      if (new URL(String(url)).pathname !== "/app/installations/55001/access_tokens")
+        return slack(url, init)
+      const { repositories } = JSON.parse(String(init?.body)) as { repositories?: string[] }
+      return repositories?.[0] === "api"
+        ? Response.json(
+            { token: "t", expires_at: new Date(Date.now() + 3_600_000).toISOString() },
+            { status: 201 },
+          )
+        : Response.json(
+            {
+              message:
+                "There is at least one repository that does not exist or is not accessible to the parent installation.",
+            },
+            { status: 422 },
+          )
+    })
+    t.setScript(handOff({ agent_id: t.review.id, instruction: "Review app#12.", repo: "acme/app" }))
+    await t.mention("100.4")
+    expect(lastResult()).toMatch(/GitHub will not give PR Review access to acme\/app/)
+    expect(t.said.at(-1)).not.toMatch(/Started/)
+    t.setScript(
+      handOff({
+        agent_id: t.review.id,
+        instruction: "Review https://github.com/acme/api/pull/12.",
+        repo: "acme/api",
+      }),
+    )
+    await t.mention("100.5")
+    expect(lastResult()).toMatch(/Started/)
+    const reached = (await t.dispatched()).find((j) => j.instruction.includes("acme/api/pull/12"))
+    expect(JSON.parse(reached?.meta_json ?? "{}").repo).toBe("acme/api")
+
     // Paused after the catalog was rendered: the live state is the answer.
     t.setScript(async (call) => {
       if (!toolResults(call).length)
         await t.meta.updateAgent(t.video.id, "default", { paused_at: new Date().toISOString() })
       return handOff({ agent_id: t.video.id, instruction: "Make a video." })(call)
     })
-    await t.mention("100.4")
+    await t.mention("100.6")
     expect(lastResult()).toMatch(/paused/)
     await t.meta.updateAgent(t.video.id, "default", { paused_at: null })
 
@@ -1059,11 +1111,11 @@ describe("@Derive in Slack hands work to a workspace agent", () => {
         await t.meta.updateAgent(t.video.id, "default", { ask_policy: "invited" })
       return handOff({ agent_id: t.video.id, instruction: "Make a video." })(call)
     })
-    await t.mention("100.5")
+    await t.mention("100.7")
     expect(lastResult()).toMatch(/cannot ask Video Maker/)
 
-    // Only the no-checkout start above made a job; every refusal made none.
-    expect(await t.dispatched()).toHaveLength(1)
+    // Only the two starts above made a job; every refusal made none.
+    expect(await t.dispatched()).toHaveLength(2)
     expect(JSON.parse((await t.chatJob())?.meta_json ?? "{}").routing).toMatchObject({
       decision: "refused",
       agent_id: t.video.id,

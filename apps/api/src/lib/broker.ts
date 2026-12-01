@@ -252,6 +252,14 @@ export const httpTools = (toolkit: string): BrokerToolDef[] => [
 ]
 
 /**
+ * GitHub refusing an installation token for one named repository. GitHub gives one answer for
+ * "no repository has that name" and "the installation's selected repositories leave it out"
+ * (and for a permission the installation never approved), so this cannot say which. What it
+ * does say is that GitHub answered: a rate limit or an outage is a different error.
+ */
+export class GitHubRepositoryRefused extends Error {}
+
+/**
  * The bearer for a direct connection, resolved at CALL time — never at bind time, and never
  * stored on the RunTool. Each kind answers the same question from a different place:
  *
@@ -324,8 +332,8 @@ export const bearerFor = async (
         [403, 404, 422].includes(err.status) &&
         githubRepository !== undefined
       )
-        throw new Error(
-          "Repository access is unavailable. Check the GitHub installation’s selected repositories and approve its permissions in Settings → Integrations.",
+        throw new GitHubRepositoryRefused(
+          "This GitHub installation cannot reach a repository by that name. Check the name, then the installation’s selected repositories and permissions in Settings → Integrations.",
         )
       throw err
     }
