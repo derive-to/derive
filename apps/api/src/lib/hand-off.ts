@@ -30,7 +30,7 @@ import { log } from "../log"
 import type { LoopTool } from "./agent-loop"
 import { agentWritesOff } from "./agent-writes"
 import { type ChatToolSurface, jsonSchemaOf } from "./chat-tools"
-import { githubConnectionFor } from "./github-connection"
+import { githubConnectionFor, githubReaches } from "./github-connection"
 import { creatorLeft } from "./job-accounts"
 import { JobCommandError } from "./job-command"
 import { agentAccess, canAskAgent, type JobDeps } from "./job-policy"
@@ -123,7 +123,7 @@ const describe = (catalog: AgentRecord[], answerTools: string[], venue: Venue): 
     `4. If the agent's description names an input ${venue.thread} does not contain (for example a PR link), ask for that input instead of handing off.`,
     venue.repository
       ? `5. The request is about ${venue.repository}. Leave repo out. The agent gets a checkout of it when its GitHub source reaches it, and the pull request link and commit either way, so the instruction still needs every other link.`
-      : "5. When the request is about a pull request or a repository, pass its owner/name as repo.",
+      : "5. When the request is about a pull request or a repository, pass its owner/name as repo, spelled as a link in the thread spells it. Never build one from a short name such as api#123.",
     "6. Never call hand_off more than once per turn.",
     venue.confidential
       ? `Write the instruction so the agent can do the task without ${venue.thread}: what to do and every link it needs. Do not quote ${venue.thread}; it is from a private conversation, and the agent's job is readable by the whole workspace.`
@@ -182,6 +182,9 @@ export interface HandOffOptions {
    * Absent, the model's own `repo` is the proposal the server checks.
    */
   repo?: { repository: string; ref: string | null }
+  /** Decrypts the GitHub App's key, to ask GitHub whether a repository the model named is one
+   *  the agent's source reaches. Absent, the name is left to the checkout to settle. */
+  encryptionKey?: string
 }
 
 export interface HandOffSurface extends ChatToolSurface {
@@ -258,12 +261,26 @@ export const withHandOff = (base: ChatToolSurface, opts: HandOffOptions): HandOf
     // link), and refusing them here refused the request outright. So the repository is a
     // checkout only when the agent's source reaches it; otherwise the job starts without one,
     // and the instruction, which carries every link, is what the agent works from.
-    const checkout = repo && (await githubConnectionFor(meta, agent, repo)) ? repo : null
+    const source = repo ? await githubConnectionFor(meta, agent, repo) : null
+    // A source is matched by the account it is installed on, so a name GitHub then refuses it
+    // (one the model built from "api#12", or one the installation's selected repositories leave
+    // out) still matched, and the job failed at its checkout before the agent ran at all, even
+    // an agent with its own token. So a name the model proposed is put to GitHub now, and a
+    // refused one starts without a checkout, exactly like a repository no source reaches. A
+    // question GitHub did not answer is left to the checkout, as before.
+    const refused =
+      !!repo &&
+      !!source &&
+      !fixed &&
+      !!opts.encryptionKey &&
+      (await githubReaches(meta, source, repo, opts.encryptionKey)) === false
+    const checkout = repo && source && !refused ? repo : null
     if (repo && !checkout)
       log.info("hand_off without checkout: no GitHub source reaches the repository", {
         agent: agent.id,
         repo,
         origin: origin.kind,
+        ...(refused ? { github: "refused" } : {}),
       })
     // Without a checkout the commit the event pinned would be lost, and an agent cloning on
     // its own would see whatever the branch is by then. The pull request and its commit go

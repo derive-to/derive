@@ -1024,6 +1024,7 @@ export const runSlackMentionTurnById = async (
           askerId,
           catalog,
           confidential,
+          encryptionKey: ctx.deps.encryptionKey,
           origin: {
             kind: "slack",
             requested_by: p.userId,
