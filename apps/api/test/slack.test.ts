@@ -1019,7 +1019,7 @@ describe("@Derive in Slack hands work to a workspace agent", () => {
     expect(toolResults(t.calls[1] as Call).at(-1)).toMatch(/once per turn/)
   })
 
-  it("refuses an agent off the list or paused or unshared mid-turn, or a repository GitHub refuses its source, and starts without a checkout for one no source reaches", async () => {
+  it("refuses an agent off the list or paused or unshared mid-turn, and starts without a checkout for a repository no source reaches or GitHub refuses", async () => {
     const t = await setup("ho-refuse", { link: "oauth" })
     const lastResult = () => toolResults(t.calls.at(-1) as Call).at(-1)
 
@@ -1044,9 +1044,10 @@ describe("@Derive in Slack hands work to a workspace agent", () => {
     expect(JSON.parse(unreached?.meta_json ?? "{}").repo).toBeUndefined()
 
     // A name under the account the agent's source IS installed on, which GitHub will not give
-    // it: the model built "acme/app" from a short name. Asked of GitHub now, and refused while
-    // the person can still say which repository they mean, instead of starting a job that
-    // fails at its checkout. A name GitHub does give still checks out.
+    // it: the model built "acme/app" from a short name. It used to become the job's checkout,
+    // and the job failed there before the agent ran, though the agent may bring its own token.
+    // Asked of GitHub at the hand-off, it starts without a checkout, like the one above. A
+    // name GitHub does give still checks out.
     const { privateKey } = generateKeyPairSync("rsa", {
       modulusLength: 2048,
       privateKeyEncoding: { type: "pkcs1", format: "pem" },
@@ -1081,8 +1082,10 @@ describe("@Derive in Slack hands work to a workspace agent", () => {
     })
     t.setScript(handOff({ agent_id: t.review.id, instruction: "Review app#12.", repo: "acme/app" }))
     await t.mention("100.4")
-    expect(lastResult()).toMatch(/GitHub will not give PR Review access to acme\/app/)
-    expect(t.said.at(-1)).not.toMatch(/Started/)
+    expect(lastResult()).toMatch(/Started/)
+    const refused = (await t.dispatched()).find((j) => j.instruction === "Review app#12.")
+    expect(refused).toBeDefined()
+    expect(JSON.parse(refused?.meta_json ?? "{}").repo).toBeUndefined()
     t.setScript(
       handOff({
         agent_id: t.review.id,
@@ -1114,8 +1117,8 @@ describe("@Derive in Slack hands work to a workspace agent", () => {
     await t.mention("100.7")
     expect(lastResult()).toMatch(/cannot ask Video Maker/)
 
-    // Only the two starts above made a job; every refusal made none.
-    expect(await t.dispatched()).toHaveLength(2)
+    // Only the three starts above made a job; every refusal made none.
+    expect(await t.dispatched()).toHaveLength(3)
     expect(JSON.parse((await t.chatJob())?.meta_json ?? "{}").routing).toMatchObject({
       decision: "refused",
       agent_id: t.video.id,

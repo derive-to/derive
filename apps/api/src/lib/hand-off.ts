@@ -183,7 +183,7 @@ export interface HandOffOptions {
    */
   repo?: { repository: string; ref: string | null }
   /** Decrypts the GitHub App's key, to ask GitHub whether a repository the model named is one
-   *  the agent's source reaches. Absent, the name is left to the checkout to refuse. */
+   *  the agent's source reaches. Absent, the name is left to the checkout to settle. */
   encryptionKey?: string
 }
 
@@ -262,28 +262,25 @@ export const withHandOff = (base: ChatToolSurface, opts: HandOffOptions): HandOf
     // checkout only when the agent's source reaches it; otherwise the job starts without one,
     // and the instruction, which carries every link, is what the agent works from.
     const source = repo ? await githubConnectionFor(meta, agent, repo) : null
-    // A source is matched by the account it is installed on, so a name the model BUILT rather
-    // than read ("api#12" written as acme/api) still matches, and that job failed at its
-    // checkout a minute later, after the person had gone. A name the model proposed is put to
-    // GitHub now, while they can still be asked. Only GitHub's own refusal stops the hand-off;
-    // a question GitHub did not answer is left to the checkout, as before.
-    if (
-      repo &&
-      source &&
+    // A source is matched by the account it is installed on, so a name GitHub then refuses it
+    // (one the model built from "api#12", or one the installation's selected repositories leave
+    // out) still matched, and the job failed at its checkout before the agent ran at all, even
+    // an agent with its own token. So a name the model proposed is put to GitHub now, and a
+    // refused one starts without a checkout, exactly like a repository no source reaches. A
+    // question GitHub did not answer is left to the checkout, as before.
+    const refused =
+      !!repo &&
+      !!source &&
       !fixed &&
-      opts.encryptionKey &&
+      !!opts.encryptionKey &&
       (await githubReaches(meta, source, repo, opts.encryptionKey)) === false
-    )
-      return refuse(
-        `GitHub will not give ${agent.name} access to ${repo}: no repository has that name, or its GitHub installation does not include it. Nothing was started. Ask the person for the repository or the pull request link.`,
-        agent_id,
-      )
-    const checkout = repo && source ? repo : null
+    const checkout = repo && source && !refused ? repo : null
     if (repo && !checkout)
       log.info("hand_off without checkout: no GitHub source reaches the repository", {
         agent: agent.id,
         repo,
         origin: origin.kind,
+        ...(refused ? { github: "refused" } : {}),
       })
     // Without a checkout the commit the event pinned would be lost, and an agent cloning on
     // its own would see whatever the branch is by then. The pull request and its commit go
