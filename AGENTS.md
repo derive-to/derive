@@ -51,3 +51,13 @@ contract through the surface a user or agent actually uses, and it lives in the 
 that already owns the feature. A new test file per change is the wrong default: in
 `apps/api` every store-backed file re-boots the whole app, so file count, not case
 count, is what makes the suite slow.
+
+## Audits and hardening
+
+`.agents/skills` holds the checklists agents use to grade and harden Derive (linked into
+`.claude/skills` for Claude Code). `full-audit` runs independent reviewers over a diff, a PR or
+the codebase against one fixed bar (`full-audit/references/bar.md`) and, with `--fix`, fixes what
+they found. Each area also runs on its own: `eng-audit`, `dx-audit`, `ux-audit`, `perf-audit`,
+`spec-audit` and `simplicity-audit`. `hardening` runs a wave on one flow's statuses and races.
+Scratch and reports go in `.audit/`, which is git-ignored; nothing from an audit that names a
+customer or a person goes into a commit or a PR.
