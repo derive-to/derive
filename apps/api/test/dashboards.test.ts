@@ -1,6 +1,11 @@
 import { dashboardTools } from "derive-dashboards/mcp"
 import { describe, expect, it } from "vitest"
-import { createDashboards, dashboardsFor, dashboardsViewer } from "../src/dashboards"
+import {
+  createDashboards,
+  dashboardsFor,
+  dashboardsSecret,
+  dashboardsViewer,
+} from "../src/dashboards"
 import { as, jsonAs, makeAuthedApp, publishAs, type TestUser } from "./helpers"
 
 const owner: TestUser = { id: "u_dash_owner", email: "owner@dash.test", name: "Owner" }
@@ -163,8 +168,10 @@ describe("dashboards", () => {
     async () => {
       await publishAs(app, "<h1>One</h1>", {}, as(owner.email))
       await publishAs(app, "<h1>Two</h1>", {}, as(owner.email))
-      const replica = () =>
-        createDashboards({ meta, trustedOrigins: [], secret: "derive dashboards\u0000shared" })
+      // The key every replica makes from the deployment's auth secret, here the shortest one
+      // a Postgres deployment may run with.
+      const secret = dashboardsSecret("0123456789abcdef")
+      const replica = () => createDashboards({ meta, trustedOrigins: [], secret })
       const [first, second] = [replica(), replica()]
       if (!first || !second) throw new Error("Postgres serves dashboards")
       const artifacts = (await meta.listArtifacts({ orgId: "default" })).map((a) => a.id)
