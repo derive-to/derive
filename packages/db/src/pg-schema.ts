@@ -63,7 +63,7 @@ import type {
   WebhookKind,
   WorkspaceAccess,
 } from "@derive/core"
-import { schemaStatements } from "derive-dashboards/core"
+import { schemaChecks } from "derive-dashboards/core"
 import { foldFunctionSql } from "derive-dashboards/core/engine"
 import { getTableConfig, index, integer, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core"
 import { generateDdl, PERF_INDEXES, placeholderTables } from "./ddl"
@@ -1604,18 +1604,42 @@ BEGIN
   END IF;
 END $$`
 
+/**
+ * The embedded dashboards' own `dd_` tables, as the installed derive-dashboards defines them,
+ * split the way the boot plan runs: every table, then each column a newer release added to an
+ * older table, then the keys and indexes (which may read such a column). The library has one
+ * schema and no migration history: a release only adds tables, and columns that are nullable or
+ * carry a default, so this is all it takes to bring a database an older release made up to
+ * date with its rows kept. Every statement is IF NOT EXISTS, so it is safe on the shared
+ * preview database.
+ */
+const dashboardsDdl = () => {
+  const checks = schemaChecks("postgres")
+  return {
+    createTables: checks.flatMap((check) => check.create.slice(0, 1)),
+    addColumns: checks.flatMap((check) => check.columns.flatMap((column) => column.add ?? [])),
+    createIndexes: checks.flatMap((check) => check.create.slice(1)),
+  }
+}
+
 export const buildPgSchemaStatements = (): string[] => {
   const ddl = generateDdl(TABLES, getTableConfig, {
     ifNotExists: true,
     timestampDefault: PG_TIMESTAMP_DEFAULT,
   })
+  // Embedded dashboards (derive-dashboards): its own dd_ tables, from the installed release,
+  // so they always match it.
+  const dashboards = dashboardsDdl()
   return [
     ...ddl.createTables,
     ...placeholderTables(PG_TIMESTAMP_DEFAULT),
+    ...dashboards.createTables,
     // CREATE TABLE IF NOT EXISTS does not reconcile an existing table. Add every safe
     // column before creating derived objects that may reference the current schema.
     ...ddl.addColumns,
+    ...dashboards.addColumns,
     ...ddl.createIndexes,
+    ...dashboards.createIndexes,
     ...PERF_INDEXES,
     // Kept while released builds still count machines by it (PR previews share this database).
     "CREATE INDEX IF NOT EXISTS job_machine_capacity ON job (org_id) WHERE machine_phase IS NOT NULL AND machine_phase <> 'released'",
@@ -1631,11 +1655,8 @@ export const buildPgSchemaStatements = (): string[] => {
     // be litter. SQLite has no ALTER CONSTRAINT and needs a rebuild instead — see
     // SLACK_THREAD_LINK_REKEY_SQLITE.
     SLACK_THREAD_LINK_REKEY_PG,
-    // Embedded dashboards (derive-dashboards): its own dd_ tables, from the installed release,
-    // so they always match it. Every statement is IF NOT EXISTS, and a release only adds tables
-    // and nullable or defaulted columns, so this is safe on the shared preview database.
-    ...schemaStatements("postgres"),
-    // The one SQL function its case-insensitive fields compare through (CREATE OR REPLACE).
+    // The one SQL function the dashboards' case-insensitive fields compare through
+    // (CREATE OR REPLACE).
     foldFunctionSql(),
   ]
 }

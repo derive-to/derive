@@ -136,11 +136,13 @@ if (PG_URL) {
           }
         }
 
+        // The embedded dashboards' statements quote their names; the catalog stores them bare.
+        const bare = (name: string) => name.replace(/"/g, "")
         for (const [, table, column] of migratable) {
           const { rows } = await dropped.query(
             `SELECT 1 FROM information_schema.columns
              WHERE table_schema = $1 AND table_name = $2 AND column_name = $3`,
-            [droppedNs, table, column],
+            [droppedNs, bare(table), bare(column)],
           )
           expect(rows.length, `${table}.${column} was not re-added by the boot`).toBe(1)
         }
