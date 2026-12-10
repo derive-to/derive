@@ -26,9 +26,11 @@ const MANIFEST = join(CLIENT, ".vite/manifest.json")
 // deliberately (in a PR) when a feature earns it.
 const EAGER_BUDGET = 300 * 1024
 const CHUNK_BUDGET = 180 * 1024
-// Keep this as a loose 1.2 MB aggregate backstop while preserving the stricter
-// eager and per-chunk budgets above.
-const TOTAL_BACKSTOP = 1_200 * 1024
+// Keep this as a loose 1.35 MB aggregate backstop while preserving the stricter
+// eager and per-chunk budgets above. It was 1.2 MB until the dashboards library
+// grew: the chunks only the Dashboards page loads went from 183 kB to 341 kB, and
+// the eager path did not move.
+const TOTAL_BACKSTOP = 1_350 * 1024
 
 let manifest
 try {
