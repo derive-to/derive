@@ -483,6 +483,7 @@
   --dd-warn: var(--warning);
   --dd-warn-soft: color-mix(in oklab, var(--warning) 14%, transparent);
   --dd-radius: var(--radius);
+  --dd-font: var(--font-sans);
   /* Chart series, in a fixed order checked for color-blind separation on Derive's card:
      blue, orange, aqua, yellow, magenta, green. People are always blue, agents orange. */
   --dd-series-1: #2a78d6;
