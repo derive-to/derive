@@ -42,20 +42,18 @@ function RouterLink({ href, className, children, onClick }: LinkProps) {
   )
 }
 
-/** The library's components, on Derive's tokens (`.dd-host` in globals.css) and session. */
+/** The library's components, on Derive's tokens (`--dd-*` in globals.css) and session. */
 function DashboardsShell({ children }: { children: ReactNode }) {
   const { me } = useAuth()
   return (
-    <div className="dd-host">
-      <DashboardsProvider
-        client={dashboardsClient}
-        renderers={RECHARTS_RENDERERS}
-        link={RouterLink}
-        viewerKey={me?.id ?? "signed-out"}
-      >
-        {children}
-      </DashboardsProvider>
-    </div>
+    <DashboardsProvider
+      client={dashboardsClient}
+      renderers={RECHARTS_RENDERERS}
+      link={RouterLink}
+      viewerKey={me?.id ?? "signed-out"}
+    >
+      {children}
+    </DashboardsProvider>
   )
 }
 

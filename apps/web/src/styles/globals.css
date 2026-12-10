@@ -461,10 +461,13 @@
   view-transition-name: doc-title;
 }
 
-/* Dashboards (derive-dashboards): its theme variables, from Derive's tokens. Set on the
-   wrapper, the nearest ancestor of every dashboard element, so they win over the library's
-   own :root defaults in both modes and follow Derive's theme through var(). */
-.dd-host {
+/* Dashboards (derive-dashboards): its theme variables, from Derive's tokens. Set on the root,
+   where the library reads a skin: its menus and popovers open on <body>, outside the
+   dashboard, and what it works out from these (a hover wash, what is chosen, a control's
+   corners) is worked out where they are set. These rules are in no cascade layer and the
+   library's own defaults are (@layer derive-dashboards), so these win in both modes, and
+   follow Derive's theme through var(). */
+:root {
   --dd-bg: var(--background);
   --dd-surface: var(--card);
   --dd-ink: var(--foreground);
@@ -472,13 +475,14 @@
   --dd-line: var(--border);
   --dd-accent: var(--primary);
   --dd-accent-soft: var(--accent);
+  --dd-primary: var(--primary);
+  --dd-on-primary: var(--primary-foreground);
   --dd-danger: var(--destructive);
   --dd-good: var(--success);
   --dd-good-soft: color-mix(in oklab, var(--success) 14%, transparent);
   --dd-warn: var(--warning);
   --dd-warn-soft: color-mix(in oklab, var(--warning) 14%, transparent);
   --dd-radius: var(--radius);
-  --dd-font: inherit;
   /* Chart series, in a fixed order checked for color-blind separation on Derive's card:
      blue, orange, aqua, yellow, magenta, green. People are always blue, agents orange. */
   --dd-series-1: #2a78d6;
@@ -495,7 +499,7 @@
   --dd-state-critical: #d03b3b;
 }
 /* The same hues, stepped for the dark card. */
-.dark .dd-host {
+.dark {
   --dd-series-1: #3987e5;
   --dd-series-2: #d95926;
   --dd-series-3: #199e70;
