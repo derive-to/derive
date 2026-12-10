@@ -7,27 +7,39 @@ import Database from "better-sqlite3"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 import { createApp } from "../src/app"
 import { type AuthHooks, makeAuth, migrateAuth } from "../src/auth-config"
+import { buildAuthEmail, type EmailMsg, emailDeliverySender } from "../src/lib/email"
+import { enqueueChannelDelivery, runDeliveryTick } from "../src/webhooks"
 
 // End-to-end of the password-recovery backbone against a REAL Better Auth instance (not
 // the fake-session harness): sign up → request reset → capture the emailed token → reset →
 // sign in with the new password, and confirm the old one no longer works. The sendAuthEmail
-// hook captures the URL the same way the outbox render does, so this exercises the exact
-// wiring node.ts/worker.ts use — without needing a live mail transport.
+// hook queues each email as node.ts does, on the outbox, through the store's own connection
+// to the file Better Auth writes to, so this exercises that wiring without a live mail
+// transport.
 const dir = mkdtempSync(join(tmpdir(), "derive-auth-recovery-"))
 const dbPath = join(dir, "auth.db")
 const db = new Database(dbPath)
+const meta = new SqliteMetaStore(dbPath)
 
 // Capture reset/verify/change links instead of sending them.
 const sent: { kind: string; to: string; url: string }[] = []
 const hooks: AuthHooks = {
-  sendAuthEmail: (kind, input) => {
+  sendAuthEmail: async (kind, input) => {
     sent.push({ kind, to: input.to, url: input.url })
+    await enqueueChannelDelivery(meta, "email", `auth.${kind}`, buildAuthEmail(kind, input))
   },
+}
+/** What the outbox hands the mail transport on its next pass. */
+const delivered = async (): Promise<EmailMsg[]> => {
+  const out: EmailMsg[] = []
+  const transport = emailDeliverySender({ send: async (msg) => void out.push(msg) })
+  await runDeliveryTick(meta, { precheck: async () => null }, { email: transport })
+  return out
 }
 const BASE = "http://localhost:8080"
 const auth = makeAuth(db, BASE, "test-secret-0123456789abcd", hooks)
 const app = createApp({
-  meta: new SqliteMetaStore(dbPath),
+  meta,
   blobs: new FsBlobStore(join(dir, "blobs")),
   baseUrl: BASE,
   auth,
@@ -42,6 +54,7 @@ const post = (path: string, body: unknown) =>
   })
 
 afterAll(() => {
+  meta.close()
   db.close()
   rmSync(dir, { recursive: true, force: true })
 })
@@ -62,6 +75,9 @@ describe("auth: password recovery end-to-end", () => {
     expect(res.status).toBe(200)
     // Soft-nudge verification fires on sign-up (sendOnSignUp), through our hook.
     expect(sent.some((m) => m.kind === "verify" && m.to === email)).toBe(true)
+    // And it is on the outbox when sign-up answers. The store's write once waited on the
+    // transaction Better Auth held on its own connection, and was lost when it gave up.
+    expect((await delivered()).filter((m) => m.to === email)).toHaveLength(1)
   })
 
   it("emails a reset link on request, and the link carries a token", async () => {
