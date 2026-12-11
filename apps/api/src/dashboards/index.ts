@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto"
 import { DASHBOARD_ITEM_LINKS, type MetaStore, type Role, roleAllows } from "@derive/core"
 import { deriveDashboards } from "derive-dashboards"
 import type { Viewer } from "derive-dashboards/core"
@@ -68,6 +69,15 @@ export type Dashboards = NonNullable<ReturnType<typeof createDashboards>>
 /** What the dashboards server needs from the app: its store and the web origins it trusts. */
 type DashboardsHost = { meta: MetaStore; trustedOrigins: string[]; secret?: string }
 
+/**
+ * The key the dashboards server seals with, made from the deployment's shared auth secret, so
+ * every replica has the same one. The library refuses a key under 32 bytes; this is 64
+ * characters whatever the auth secret's length, and as hard to guess as that secret is (a
+ * Postgres deployment must set one of 16 characters or more).
+ */
+export const dashboardsSecret = (authSecret: string): string =>
+  createHmac("sha256", authSecret).update("derive dashboards").digest("hex")
+
 const built = new WeakMap<MetaStore, Dashboards | null>()
 
 /**
@@ -81,9 +91,8 @@ export const dashboardsFor = (ctx: {
 }): Dashboards | null => {
   if (!built.has(ctx.meta)) {
     const trustedOrigins = trustedWebOrigins(ctx.deps.baseUrl, [...ctx.allowOrigins])
-    // The deployment's shared auth secret, labelled for dashboards: every replica has it.
     const key = ctx.deps.encryptionKey
-    const secret = key === undefined ? undefined : `derive dashboards\u0000${key}`
+    const secret = key === undefined ? undefined : dashboardsSecret(key)
     built.set(ctx.meta, createDashboards({ meta: ctx.meta, trustedOrigins, secret }))
   }
   return built.get(ctx.meta) ?? null

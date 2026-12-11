@@ -204,8 +204,9 @@ export const dashboardsModel = defineModel({
         GROUP BY v.artifact_id, v.viewer, v.viewer_kind`,
       key: ["id", "artifact_short_id"],
       time: "createdAt",
-      // What a drill breaks down by, in this order.
-      drill: { prefer: ["readThrough", "reader", "artifact.title"] },
+      // What a drill breaks down by, in this order. The reader's name is sensitive, so a drill
+      // never offers it; the library refuses a model that prefers it.
+      drill: { prefer: ["readThrough", "artifact.title"] },
       ...throughArtifact,
       noun: { one: "reader", other: "readers" },
       measures: {

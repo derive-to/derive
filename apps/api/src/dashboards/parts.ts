@@ -2,7 +2,8 @@ import type { CodeDashboard, StoredQuery } from "derive-dashboards/core"
 
 type Doc = CodeDashboard["document"]
 type Widget = Doc["widgets"][string]
-type Layout = Doc["tabs"][number]["layout"][number]
+// A document as it may be written can leave its tabs out; a built-in one always writes them.
+type Layout = NonNullable<Doc["tabs"]>[number]["layout"][number]
 type Query = Omit<StoredQuery, "kind" | "source">
 
 /** The range every built-in dashboard opens on. */
