@@ -5,6 +5,7 @@ import { type BetterAuthOptions, betterAuth } from "better-auth"
 import { APIError, createAuthMiddleware } from "better-auth/api"
 import { getMigrations } from "better-auth/db/migration"
 import { genericOAuth, jwt, twoFactor } from "better-auth/plugins"
+import { SqliteDialect } from "kysely"
 import { isBreachedPassword, sha256 } from "./lib/crypto"
 import { log } from "./log"
 
@@ -142,6 +143,37 @@ export const oauthIssuerFor = (baseUrl: string): string => originOf(baseUrl)
 /** Whatever Better Auth accepts as its datastore: a better-sqlite3 / pg handle on
  *  Node, or a Kysely dialect config (`{ dialect, type }`) on the edge (D1). */
 export type AuthDb = BetterAuthOptions["database"]
+
+type SqliteHandle = ConstructorParameters<typeof SqliteDialect>[0]["database"]
+
+const sqliteAuthDbs = new WeakMap<object, AuthDb>()
+
+/**
+ * The embedded SQLite file has one writer, and the store writes to it through a connection
+ * of its own. Given a better-sqlite3 handle, Better Auth wraps sign-up in a transaction it
+ * holds across awaits, from the user row to the session. Every store write in that window
+ * (the verification email going onto the outbox, a worker tick) then waits out its busy
+ * timeout on the one thread that could commit, and fails: sign-up took over half a minute
+ * and its email was never queued. So Better Auth runs its statements one by one on SQLite,
+ * as it already does on D1 and behind Hyperdrive.
+ *
+ * One config per handle: Better Auth keys its schema check on this object, and a migration
+ * run through one instance has to clear that check for every instance on the same file.
+ */
+const withoutHeldTransactions = (db: AuthDb): AuthDb => {
+  const sqlite =
+    typeof db === "object" && db !== null && "aggregate" in db && !("createSession" in db)
+  if (!sqlite) return db
+  const known = sqliteAuthDbs.get(db)
+  if (known) return known
+  const config: AuthDb = {
+    dialect: new SqliteDialect({ database: db as SqliteHandle }),
+    type: "sqlite",
+    transaction: false,
+  }
+  sqliteAuthDbs.set(db, config)
+  return config
+}
 
 /**
  * Better Auth: email+password out of the box; Google when its env is set; and
@@ -328,7 +360,7 @@ export function makeAuth(
   })
 
   return betterAuth({
-    database: db,
+    database: withoutHeldTransactions(db),
     baseURL: baseUrl,
     secret,
     // SESSION CACHE. Resolving a cookie session costs a signed-cookie read plus the session and
