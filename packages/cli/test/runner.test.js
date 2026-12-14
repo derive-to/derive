@@ -460,7 +460,7 @@ describe("the runner command", () => {
     try {
       for (const extra of [["--no-local-login"], ["--no-local-login", "--cwd", tmpdir()]]) {
         reports.length = 0
-        await once(...extra)
+        expect(await once(...extra)).toBe(1)
         expect(reports.at(-1), extra.join(" ")).toMatchObject({ status: "failed" })
         expect(reports.at(-1).body_md, extra.join(" ")).toMatch(/no claude-code account/)
       }

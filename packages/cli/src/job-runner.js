@@ -369,6 +369,10 @@ async function modelEnvFor(
     writeFileSync(join(dir, name), content, { mode: 0o600 })
   return {
     home: dir,
+    account:
+      res.account_id && res.credential_version
+        ? { account_id: res.account_id, credential_version: res.credential_version }
+        : undefined,
     env: {
       ...env,
       [spec?.homeEnv ?? (providerName === "codex" ? "CODEX_HOME" : "CLAUDE_CONFIG_DIR")]: dir,
@@ -604,6 +608,7 @@ export async function serveJob(client, job, cfg, deps = {}) {
 
   let cleanup = () => {}
   let flushCredential = async () => {}
+  let usedAccount
   let shim = null
   let home = null
   let harnessVersion = null
@@ -701,6 +706,7 @@ export async function serveJob(client, job, cfg, deps = {}) {
         localLogin: cfg.localLogin,
       })
       cleanup = cred.cleanup
+      usedAccount = cred.account
       home = cred.home ?? null
       if (job.turn?.previous) {
         if (!home)
@@ -871,6 +877,7 @@ export async function serveJob(client, job, cfg, deps = {}) {
       ...(pr ? [pr] : []),
     ]
     const common = {
+      ...usedAccount,
       result: {
         ...receipt,
         ...(effects.length ? { effects } : {}),
@@ -925,7 +932,7 @@ export async function jobDrainPass(cfg, client = new JobClient(cfg)) {
   await Promise.all(
     jobs.map(async (job) => {
       const out = await serveJob(client, job, cfg, { meter: { costUsd: null } })
-      if (out === "failed") counts.failed++
+      if (out === "failed" || out === "lost") counts.failed++
       else counts.served++
     }),
   )

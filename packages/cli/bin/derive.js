@@ -992,7 +992,7 @@ if (cmd === "runner") {
     const { loadOneJobConfig, runOneJob } = await import("../src/job-runner.js")
     try {
       const out = await runOneJob(loadOneJobConfig(process.env, flags))
-      process.exit(out === "failed" ? 1 : 0)
+      process.exit(out === "lost" ? 2 : out === "failed" ? 1 : 0)
     } catch (e) {
       console.error(`error: ${e.message}`)
       process.exit(1)
@@ -1004,7 +1004,7 @@ if (cmd === "runner") {
     if (sub === "once") {
       const counts = await jobDrainPass(jcfg)
       console.log(`[runner] ${counts.served} done, ${counts.failed} failed`)
-      process.exit(0)
+      process.exit(counts.failed ? 1 : 0)
     }
     await serveJobs(jcfg)
   } catch (e) {
