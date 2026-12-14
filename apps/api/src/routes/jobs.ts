@@ -1130,6 +1130,40 @@ export const jobRoutes = (ctx: AppContext) => {
   //
   // Plain routes (runner protocol, not the product API). The bearer is the agent itself.
 
+  const ortamHost = async (c: Context) => {
+    const org = c.req.header("x-derive-workspace")
+    const grant = await ctx.oauthGrant(c)
+    const caller = await agentFor(c)
+    if (
+      !org ||
+      !grant ||
+      ctx.isMintedApiToken(c) ||
+      caller?.org_id !== org ||
+      !roleAllows(caller.role, "publish")
+    )
+      return fail(c, 403, "Use a Derive login with publish access to this workspace.")
+    const [grants, bound] = await Promise.all([
+      meta.listUserGrants(grant.ownerId),
+      meta.getOAuthClientWorkspaces(grant.ownerId, grant.clientId),
+    ])
+    if (bound.length && !bound.includes(org))
+      return fail(c, 403, "This workspace isn't selected for this login.")
+    const consent = grants.find((g) => g.clientId === grant.clientId)
+    if (!consent || !roleAllows(oauthScopeRole(consent.scopes), "publish"))
+      return fail(c, 403, "This host's authorization was revoked.")
+    return { org, creator: grant.ownerId }
+  }
+
+  app.get("/v1/ortam/agents", async (c) => {
+    const host = await ortamHost(c)
+    if (host instanceof Response) return host
+    const agents = (await meta.listAgents(host.org))
+      .filter((a) => a.ortam_host && a.machine === "owner" && a.created_by === host.creator)
+      .map(({ id, computer }) => ({ id, computer }))
+    c.header("Cache-Control", "no-store")
+    return c.json({ agents })
+  })
+
   /** The agent a runner acts as for `agentId`: the agent's own key, or a person's own coding
    *  session (an MCP grant) running an `owner`-machine agent they manage. That second door is
    *  the MCP `pull` tool; it goes through these same routes so the fences live in one place. */
@@ -1154,6 +1188,7 @@ export const jobRoutes = (ctx: AppContext) => {
         who &&
         target &&
         target.machine === "owner" &&
+        (!target.ortam_host || !forJob) &&
         target.org_id === a.org_id &&
         target.created_by === who.id &&
         (await canManageAgent(meta, target, who.id))
@@ -1361,11 +1396,22 @@ export const jobRoutes = (ctx: AppContext) => {
         .default({}),
     )
     if (b instanceof Response) return b
+    if (agent.ortam_host) {
+      const host = await ortamHost(c)
+      if (host instanceof Response) return host
+      if (host.org !== agent.org_id || host.creator !== agent.created_by)
+        return fail(c, 403, "Only the creator's Ortam host can pull this agent's jobs.")
+      if (b.computer?.split("@")[0] !== `derive-${agent.id}`)
+        return fail(c, 409, "Use this agent's dedicated Ortam computer.")
+    }
     if (agent.computer && b.computer !== agent.computer)
       return fail(c, 409, "This agent is pinned to a different computer.")
     if (b.computer) {
       c.header("Cache-Control", "no-store")
-      if (agent.machine !== "owner" || !agent.created_by || (await agentFor(c))?.id !== agent.id)
+      if (
+        !agent.ortam_host &&
+        (agent.machine !== "owner" || !agent.created_by || (await agentFor(c))?.id !== agent.id)
+      )
         return fail(c, 403, "Use the agent key of an owner runner.")
       if (b.limit !== undefined && b.limit !== 1)
         return fail(c, 400, "A computer pulls one job at a time.")

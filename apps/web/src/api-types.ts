@@ -1536,7 +1536,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create an agent and mint its key (returned once). */
+        /** Create an agent. Ortam hosts use your login instead of an agent key. */
         post: {
             parameters: {
                 query?: never;
@@ -1584,12 +1584,14 @@ export interface paths {
                             instruction: string;
                             subject?: unknown;
                         };
+                        /** @description Use your Ortam host with a saved model account. */
+                        ortam_host?: boolean;
                         account_id?: string | null;
                     };
                 };
             };
             responses: {
-                /** @description The created agent, its key (shown only here), and how to run it. */
+                /** @description The created agent, its one-time key (empty for Ortam hosts), and how to run it. */
                 201: {
                     headers: {
                         [name: string]: unknown;
@@ -7975,6 +7977,8 @@ export interface components {
              * @enum {string}
              */
             machine: "owner" | "derive";
+            /** @description This agent runs on its creator's Ortam host. */
+            ortam_host: boolean;
             /** @description The computer pinned to this owner runner. */
             computer?: string | null;
             /**

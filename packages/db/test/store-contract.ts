@@ -3259,6 +3259,18 @@ export function runStoreContract(
       expect(await store.listAgentGrants(ORG, "u_share_ed")).toEqual([])
     })
 
+    it("reserves Ortam host jobs for the pinned runner even before enrollment", async () => {
+      const agent = await mkAgent({ ortam_host: 1 })
+      const job = await mkJob(agent.id)
+      const claim = (pin?: string) => store.claimJobs(agent.id, 1, at(600_000), at(0), [], pin)
+      expect(await store.updateAgent(agent.id, ORG, { machine: "derive" })).toBeNull()
+      expect(await claim()).toEqual([])
+      const computer = `derive-${agent.id}@${"a".repeat(32)}`
+      expect(await claim(computer)).toEqual([])
+      expect(await store.bindAgentComputer(agent.id, ORG, computer)).toMatchObject({ computer })
+      expect(await claim(computer)).toMatchObject([{ id: job.id }])
+    })
+
     it("serializes computer enrollment with ordinary pulls and fences later claims", async () => {
       const agent = await mkAgent()
       const job = await mkJob(agent.id)

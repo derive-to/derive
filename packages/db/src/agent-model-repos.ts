@@ -184,7 +184,7 @@ export function agentModelRepos(
       return first<AgentRecord>(sql`
         UPDATE agent SET ${sql.join(set, sql`, `)}
         WHERE id = ${id} AND org_id = ${orgId}
-          ${patch.machine === "derive" ? sql`AND computer IS NULL` : sql``}
+          ${patch.machine === "derive" ? sql`AND computer IS NULL AND ortam_host = 0` : sql``}
         RETURNING *`)
     },
     bindAgentComputer(id, orgId, computer) {
@@ -248,7 +248,7 @@ export function agentModelRepos(
       const pin = computer
         ? sql`computer = ${computer} AND NOT EXISTS (
             SELECT 1 FROM job WHERE agent_id = ${agentId} AND status = 'running' AND kind <> 'graph')`
-        : sql`computer IS NULL`
+        : sql`computer IS NULL AND ortam_host = 0`
       // The pool is `null` on the row; compare through '' so one NOT IN covers both.
       const held = heldPayers?.length
         ? sql`AND coalesce(payer_id, '') NOT IN (${list(heldPayers.map((p) => p ?? ""))})`

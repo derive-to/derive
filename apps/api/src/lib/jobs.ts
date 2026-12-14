@@ -773,6 +773,8 @@ export const reportJob = async (
       fence,
     )
     if (!renewed) return { error: "this claim has been superseded", status: 409 }
+    if (agent.ortam_host && (!agent.seen_at || Date.now() - Date.parse(agent.seen_at) > 60_000))
+      await meta.touchAgentSeen(agent.id, now).catch(() => {})
     wake(deps, job.asked_by, "job.progress", renewed)
     return { job: renewed }
   }

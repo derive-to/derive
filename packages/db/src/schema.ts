@@ -659,6 +659,7 @@ export const agent = sqliteTable(
     instructions_artifact_id: text("instructions_artifact_id"),
     machine: text("machine").$type<AgentMachine>().notNull().default("owner"),
     computer: text("computer"),
+    ortam_host: integer("ortam_host").notNull().default(0).$type<0 | 1>(),
     sandbox_id: text("sandbox_id"),
     sandbox_state_json: text("sandbox_state_json"),
     // The Derive machine's lifecycle (lib/job-machine.ts): its phase and a revision that

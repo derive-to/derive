@@ -1905,6 +1905,10 @@
             ],
             "description": "Where its jobs run: the owner's runner or MCP session, or a Derive sandbox."
           },
+          "ortam_host": {
+            "type": "boolean",
+            "description": "This agent runs on its creator's Ortam host."
+          },
           "computer": {
             "type": "string",
             "nullable": true,
@@ -2051,6 +2055,7 @@
           "description",
           "instructions_short_id",
           "machine",
+          "ortam_host",
           "provider",
           "model",
           "effort",
@@ -7229,7 +7234,7 @@
         "tags": [
           "Agents"
         ],
-        "summary": "Create an agent and mint its key (returned once).",
+        "summary": "Create an agent. Ortam hosts use your login instead of an agent key.",
         "requestBody": {
           "required": true,
           "content": {
@@ -7380,6 +7385,10 @@
                       "instruction"
                     ]
                   },
+                  "ortam_host": {
+                    "type": "boolean",
+                    "description": "Use your Ortam host with a saved model account."
+                  },
                   "account_id": {
                     "type": "string",
                     "nullable": true,
@@ -7396,7 +7405,7 @@
         },
         "responses": {
           "201": {
-            "description": "The created agent, its key (shown only here), and how to run it.",
+            "description": "The created agent, its one-time key (empty for Ortam hosts), and how to run it.",
             "content": {
               "application/json": {
                 "schema": {

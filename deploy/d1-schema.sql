@@ -260,6 +260,7 @@ CREATE TABLE IF NOT EXISTS agent (
   instructions_artifact_id TEXT,
   machine TEXT NOT NULL DEFAULT 'owner',
   computer TEXT,
+  ortam_host INTEGER NOT NULL DEFAULT 0,
   sandbox_id TEXT,
   sandbox_state_json TEXT,
   sandbox_phase TEXT,
