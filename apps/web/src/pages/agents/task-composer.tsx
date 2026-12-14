@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/ctx"
+import { agentRuntimeQuery } from "@/lib/queries"
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { useTaskDraft } from "@/lib/use-task-draft"
 
@@ -18,8 +19,7 @@ export function TaskComposer({ agent }: { agent: Agent }) {
   const [repo, setRepo] = useState("")
   const { text } = draft
   const runtime = useQuery({
-    queryKey: ["agents", "runtime"],
-    queryFn: api.agentRuntime,
+    ...agentRuntimeQuery(),
     enabled: agent.machine === "derive",
   })
   const ask = useApiMutation({
@@ -38,8 +38,9 @@ export function TaskComposer({ agent }: { agent: Agent }) {
       if (error instanceof ApiError) draft.retry(error.status)
     },
   })
+  const canAsk = !!text.trim() && (agent.machine === "owner" || runtime.data?.enabled)
   const submit = () => {
-    if (!text.trim() || ask.isPending) return
+    if (!canAsk || ask.isPending) return
     ask.mutate()
   }
   return (
@@ -88,7 +89,7 @@ export function TaskComposer({ agent }: { agent: Agent }) {
           type="submit"
           size="sm"
           data-testid="agent-ask-send"
-          disabled={!text.trim()}
+          disabled={!canAsk}
           loading={ask.isPending}
         >
           Ask
@@ -97,7 +98,7 @@ export function TaskComposer({ agent }: { agent: Agent }) {
       <div className="mt-2 flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
         <span>Enter to start · Shift+Enter for a new line</span>
         {agent.machine === "derive" && runtime.data?.enabled && (
-          <span>Runs in the cloud · {runtime.data.provider === "boat" ? "boat.dev" : "Ortam"}</span>
+          <span>Runs in the cloud · boat.dev</span>
         )}
         {agent.machine === "derive" && runtime.data && !runtime.data.enabled && (
           <Link
@@ -106,7 +107,7 @@ export function TaskComposer({ agent }: { agent: Agent }) {
             data-testid="task-connect-sandbox"
             className="text-warning underline"
           >
-            Connect your sandbox to run
+            Connect boat.dev to run
           </Link>
         )}
       </div>

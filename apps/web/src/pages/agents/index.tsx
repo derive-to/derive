@@ -25,6 +25,7 @@ import {
   machineState,
   rosterOf,
   schedulesOf,
+  unavailableMachine,
   when,
 } from "./format"
 import { Group, Meta, RowLine, rowClass, Segmented, Time, Verb } from "./rows"
@@ -143,7 +144,9 @@ export function AgentsHome() {
           }
         />
         <Meta>
-          {agent.paused ? (
+          {unavailableMachine(agent) ? (
+            <span className="text-warning">Unavailable</span>
+          ) : agent.paused ? (
             <span>Paused</span>
           ) : active ? (
             <span>Running</span>
@@ -216,7 +219,7 @@ export function AgentsHome() {
             </Group>
           )}
           {grouped.derive.length > 0 && (
-            <Group label="Derive" testId="agents-group-derive">
+            <Group label="Cloud" testId="agents-group-derive">
               {grouped.derive.map((agent) => agentRow(agent))}
             </Group>
           )}
@@ -308,10 +311,11 @@ export function AgentsHome() {
                         job={job}
                         agent={agent}
                         names={names}
-                        canAsk={agent.can_ask}
-                        canSchedule={agent.can_manage}
+                        canAsk={agent.can_ask && !unavailableMachine(agent)}
+                        canSchedule={agent.can_manage && !unavailableMachine(agent)}
                         triggers={agent.triggers}
                         canSteer={
+                          !unavailableMachine(agent) &&
                           !!(agent.can_manage || (job.asked_by === me?.id && agent.can_ask))
                         }
                       />

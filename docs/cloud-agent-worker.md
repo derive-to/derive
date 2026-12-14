@@ -25,7 +25,6 @@ The code below implements the first qualified path. The later sections retain th
 | Stale question ID | RUNTIME-PROVEN | An old answer returns 409 and admits no turn. |
 | Private access | RUNTIME-PROVEN | An unauthenticated task read returns 401. |
 | Provider cleanup | RUNTIME-PROVEN | Boat reports compute stopped; the task records a separate compute receipt. |
-| Ortam | UNRUN | The adapter uses the same port. A connected public API key is still required. |
 | Workers host | SOURCE-ONLY | It shares admission, Postgres receipts, and bounded controller passes. No live Workers run is claimed. |
 | Claude continuation | SOURCE-ONLY | Native checkpoint support exists. The full live path is not qualified here. |
 
@@ -40,7 +39,7 @@ Its prototype examples are fixtures. Its dogfood screenshots show the native dep
 | Admission, permissions, account selection | `apps/api/src/lib/job-command.ts` | App, API, schedules, follow-up, answer, retry, cancel |
 | Atomic intent and receipt | `packages/db/src/job-execution-repos.ts` | All native cloud commands |
 | Sandbox and turn lifecycle | `apps/api/src/lib/job-machine.ts` | Node timer, Workers wake, request wake |
-| Provider translation | `SandboxClient`, `BoatClient`, `OrtamClient` | Controller and native account sign-in |
+| Provider translation | `BoatClient` | Cloud jobs |
 | Native conversation and credential home | `packages/cli/src/job-runner.js`, `conversation.js` | Codex and Claude providers |
 | Price snapshot | `packages/core/src/job-cost.ts` | Server settlement; UI reads saved estimates |
 | Conversation, schedule, usage UI | Shared task components in `apps/web/src/pages/agents` | Full task page and agent task list |
@@ -85,11 +84,9 @@ Use the existing Derive identity setup, then connect your model and sandbox acco
 Set `DERIVE_AUTH_SECRET` to a stable secret. Set the public base URL to the deployed host.
 The Node host uses its existing timer. Workers uses scheduled and bounded request wakes.
 
-The runner release is `@derive-to/cli@0.8.6`; it is not published by this change.
-Before that release exists, configure an immutable HTTPS archive and its SHA-256:
+For a custom runner build, configure an immutable HTTPS archive and its SHA-256:
 
 ```sh
-DERIVE_SANDBOX_PROVIDER=boat
 DERIVE_RUNNER_ARCHIVE_URL=https://your-host/assets/derive-cli-<sha256>.tgz
 DERIVE_RUNNER_ARCHIVE_SHA256=<64-lowercase-hex-characters>
 ```
@@ -98,8 +95,6 @@ The host derives the archive runner path from that hash.
 The controller freezes the path and installer for each turn.
 The runner checks protocol version 1 before requesting work.
 Keep old archives available while their turns can still recover.
-Connect Ortam in the same Settings flow when its public API key is available.
-Run the same task, continuation, cancellation, and cleanup proof before advertising Ortam as qualified.
 
 No production database migration, credential change, or deployment occurs in this proof.
 The preview uses an isolated Postgres database. Test schedules are paused after their due window runs.
@@ -154,12 +149,11 @@ New tasks still use distinct conversation namespaces. Files and repository state
 
 Sign in to Derive. Use the existing identity system; GitHub and Google remain sign-in targets.
 Choose Connect a plan or Add an API key in Model accounts.
-Connect the company's Boat or Ortam account in Connections.
+Connect the company's Boat account in Connections.
 Show Ready, Needs reconnect, Checking access, and Access not checked as distinct states.
 
 Every company supplies its own credentials. Private model accounts require explicit sharing before team use.
 Check access through the selected provider's supported flow. A connection check has its own usage record.
-Keep provider-specific device approval and gateway fields in the connection flow.
 Do not promise identical login methods for every harness or sandbox.
 
 ### 2. Save an agent
@@ -404,7 +398,7 @@ Task reads stay on the existing authorized job and message routes. Do not add an
 | Follow-up, answer, cancel, retry | jobs.ts: canSteerJob, followUpJob, answerJob, cancelJob, retryJob | Task page, API, Slack | Reuse; admit a durable turn without a parallel status machine |
 | Due schedules and lease recovery | jobs.ts: materializeTriggers, jobTick | Node timer; Workers scheduled entry | Reuse; add the same turn and source receipt |
 | Sandbox holder and lifecycle | job-machine.ts: advanceSandbox, advanceMachineJob, machinePass | Node and Workers | Extend with the harness binding; keep one lifecycle owner |
-| Provider account and transport | runtime-connection.ts and SandboxClient | Machine module | Reuse Boat and Ortam adapters |
+| Provider account and transport | runtime-connection.ts and SandboxClient | Machine module | Use Boat |
 | Native model conversation | CLI provider registry and job-runner.js | Linux runner inside the sandbox | Add capability and native continuation contracts |
 | Canonical task result and usage | jobs.ts: reportJob and accepted receipts | Runner callbacks; task and Usage pages | Extend turn receipts; retain the current budget owner |
 | Notifications and Slack identity | notify-job.ts, slack-mention.ts, existing outbox | Task transitions and Slack entry | Reuse after task admission |
@@ -630,7 +624,7 @@ All fixtures and test credentials stay outside production.
 
 Record source commit, host setup, input, expected result, actual result, IDs, and useful screenshots.
 Separate protocol fixtures from live-provider proof. A passing typecheck or suite does not prove recovery.
-The prior Sift staging trial fails at Boat resume. Ortam still needs live qualification.
+The prior Sift staging trial fails at Boat resume.
 
 ## Current source seam
 

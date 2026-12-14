@@ -12,7 +12,7 @@ import {
   pokePreviewRenderer,
 } from "./edge-deps"
 import { hyperdriveConn, livePgPool, requestPg } from "./edge-pg"
-import { ortamRuntimeFromEnv, subdomainBaseFromEnv } from "./lib/env"
+import { runtimeFromEnv, subdomainBaseFromEnv } from "./lib/env"
 import { graphAware, graphPass } from "./lib/job-graph"
 import { machineDepsFrom, machinePass } from "./lib/job-machine"
 import { jobTick } from "./lib/jobs"
@@ -287,14 +287,14 @@ async function jobTickEdge(env: Env): Promise<void> {
       blobs: new R2BlobStore(env.BUCKET),
       bus,
       announce,
-      cloud: { secret: env.DERIVE_AUTH_SECRET, config: ortamRuntimeFromEnv(env) },
+      cloud: { secret: env.DERIVE_AUTH_SECRET, config: runtimeFromEnv(env) },
     })
     await jobTick(graphs, new Date())
     await graphPass(graphs)
     const machines = machineDepsFrom(meta, {
       secret: env.DERIVE_AUTH_SECRET,
       server: env.BASE_URL,
-      config: ortamRuntimeFromEnv(env),
+      config: runtimeFromEnv(env),
       bus,
       announce,
     })

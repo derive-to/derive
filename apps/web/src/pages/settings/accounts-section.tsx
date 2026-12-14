@@ -1,11 +1,11 @@
 import { useQuery } from "@tanstack/react-query"
-import { Link } from "@tanstack/react-router"
 import { type FormEvent, useState } from "react"
 import { api, type ModelAccount, type NewModelAccount } from "@/api"
 import { ConfirmDialog } from "@/components/shared/confirm-dialog"
 import { LoadError } from "@/components/shared/load-error"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import {
@@ -15,12 +15,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Textarea } from "@/components/ui/textarea"
 import { accountsQuery, agentsQuery, workspaceQuery } from "@/lib/queries"
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { Group, Meta, RowLine, rowClass } from "@/pages/agents/rows"
 import { AgentRowsSkeleton } from "@/pages/agents/skeleton"
-import { PlanConnection } from "./plan-connection"
 import { SettingsSection } from "./settings-section"
 
 const PROVIDER: Record<ModelAccount["provider"], string> = { claude: "Claude", codex: "Codex" }
@@ -40,15 +38,13 @@ export const accountLabel = (a: ModelAccount): string =>
 // workspace's shared ones. A key is pasted once and never shown again; only its last four
 // characters come back.
 export function AccountsSection() {
-  const runtime = useQuery({ queryKey: ["agents", "runtime"], queryFn: api.agentRuntime })
   const accounts = useQuery(accountsQuery())
   const agents = useQuery(agentsQuery())
   const workspace = useQuery(workspaceQuery())
   const isOwner = workspace.data?.role === "owner"
   // Adding an account needs publish rights (Admin or Creator); viewers and commenters can't.
   const canAdd = workspace.data?.role === "owner" || workspace.data?.role === "editor"
-  const [adding, setAdding] = useState(false)
-  const [connecting, setConnecting] = useState<ModelAccount | null>(null)
+  const [editing, setEditing] = useState<ModelAccount | "new" | null>(null)
   const [removing, setRemoving] = useState<ModelAccount | null>(null)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
   const [sharing, setSharing] = useState<ModelAccount | null>(null)
@@ -70,19 +66,6 @@ export function AccountsSection() {
 
   return (
     <SettingsSection title="Model accounts">
-      {runtime.data && !runtime.data.enabled && (
-        <p className="mb-4 text-sm text-muted-foreground">
-          Enable cloud compute for this workspace before connecting a plan.{" "}
-          <Link
-            to="/settings/$section"
-            params={{ section: "sources" }}
-            data-testid="accounts-connect-compute"
-            className="underline"
-          >
-            Connect cloud compute
-          </Link>
-        </p>
-      )}
       {accounts.isError ? (
         <LoadError
           title="Couldn’t load accounts."
@@ -152,13 +135,8 @@ export function AccountsSection() {
                       detail={[
                         a.name ? PROVIDER[a.provider] : null,
                         KIND[a.kind],
-                        a.status === "connecting"
-                          ? "Connection in progress"
-                          : a.status === "needs_attention"
-                            ? "Reconnect to continue"
-                            : a.status === "not_checked"
-                              ? "Access not checked yet"
-                              : a.hint,
+                        a.hint,
+                        accountStatus(a),
                         used.length ? `used by ${used.join(", ")}` : null,
                       ]
                         .filter(Boolean)
@@ -166,18 +144,15 @@ export function AccountsSection() {
                     />
                     <div className="contents max-sm:block max-sm:w-full max-sm:pl-7">
                       <Meta>
-                        {canEdit && a.provider === "codex" && (
+                        {canEdit && canAdd && (
                           <Button
                             type="button"
                             variant="ghost"
                             size="xs"
                             data-testid={`account-reconnect-${a.id}`}
-                            onClick={() => {
-                              setAdding(false)
-                              setConnecting(a)
-                            }}
+                            onClick={() => setEditing(a)}
                           >
-                            {a.status === "connecting" ? "Continue" : "Reconnect"}
+                            Reconnect
                           </Button>
                         )}
                         {isOwner && a.mine && !a.shared && (
@@ -234,26 +209,20 @@ export function AccountsSection() {
               onRetry={() => void workspace.refetch()}
             />
           )}
-          {connecting ? (
-            <PlanConnection
-              accountId={connecting.id}
-              kind={connecting.kind === "api_key" ? "api_key" : "login"}
-              resumeId={
-                connecting.status === "connecting" || connecting.status === "needs_attention"
-                  ? connecting.id
-                  : undefined
-              }
-              onDone={() => setConnecting(null)}
+          {editing && (
+            <AccountDialog
+              account={editing === "new" ? undefined : editing}
+              canShare={isOwner}
+              onDone={() => setEditing(null)}
             />
-          ) : !canAdd ? null : adding ? (
-            <AddAccount canShare={isOwner} onDone={() => setAdding(false)} />
-          ) : (
+          )}
+          {canAdd && (
             <Button
               type="button"
               variant="outline"
               size="sm"
               data-testid="account-connect"
-              onClick={() => setAdding(true)}
+              onClick={() => setEditing("new")}
               className="self-start"
             >
               Connect a plan or API key
@@ -289,186 +258,195 @@ export function AccountsSection() {
   )
 }
 
-function AddAccount({ canShare, onDone }: { canShare: boolean; onDone: () => void }) {
-  const [advanced, setAdvanced] = useState(false)
-  const [checking, setChecking] = useState<string | null>(null)
-  const options = useQuery({
-    queryKey: ["account-login-options"],
-    queryFn: api.accountLoginOptions,
-  })
-  const [provider, setProvider] = useState<NewModelAccount["provider"]>("codex")
-  const [kind, setKind] = useState<NewModelAccount["kind"]>("login")
-  const [fileError, setFileError] = useState("")
+export const accountUsable = (account: ModelAccount) =>
+  (account.mine || account.shared) &&
+  (account.status === "ready" || account.status === "not_checked")
+
+export const accountStatus = (account: ModelAccount) =>
+  account.status === "not_checked"
+    ? "Access not checked yet"
+    : account.status === "ready"
+      ? null
+      : "Reconnect to continue"
+
+export function AccountDialog({
+  account,
+  canShare = false,
+  onDone,
+}: {
+  account?: ModelAccount
+  canShare?: boolean
+  onDone: (accountId?: string) => void
+}) {
+  const [provider, setProvider] = useState<NewModelAccount["provider"]>(
+    account?.provider ?? "codex",
+  )
+  const [kind, setKind] = useState<NewModelAccount["kind"]>(account?.kind ?? "login")
+  const [file, setFile] = useState<File | null>(null)
   const [secret, setSecret] = useState("")
   const [name, setName] = useState("")
   const [shared, setShared] = useState(false)
   const add = useApiMutation({
     mutationFn: async () =>
-      provider === "codex" && options.data?.device_login
-        ? api.connectPlan({
-            kind: kind === "api_key" ? "api_key" : "login",
-            secret: secret.trim(),
-            name: name.trim(),
-            shared,
-          })
-        : api.addAccount({ provider, kind, secret: secret.trim(), name: name.trim(), shared }),
+      api.addAccount({
+        provider,
+        kind,
+        secret: kind === "login" ? ((await file?.text())?.trim() ?? "") : secret.trim(),
+        ...(account
+          ? { account_id: account.id, shared: account.shared }
+          : { name: name.trim(), shared }),
+      }),
     invalidate: [["accounts"]],
-    onSuccess: (result) => ("phase" in result ? setChecking(result.id) : onDone()),
+    onSuccess: (result) => onDone(result.id),
+    errorToast: false,
   })
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    if (secret.trim().length >= 8) add.mutate()
-  }
-  if (checking)
-    return (
-      <PlanConnection
-        resumeId={checking}
-        kind={kind === "api_key" ? "api_key" : "login"}
-        onDone={onDone}
-      />
-    )
-  if (!advanced)
-    return (
-      <div className="flex flex-col gap-2">
-        <PlanConnection onDone={onDone} />
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="account-other-method"
-          onClick={() => setAdvanced(true)}
-          className="self-start text-muted-foreground"
-        >
-          Use an API key or import a login
-        </Button>
-      </div>
-    )
+  const tooLarge = file && file.size > 20_000
+  const valid = kind === "login" ? file && !tooLarge : secret.trim().length >= 8
   return (
-    <form
-      data-testid="account-form"
-      onSubmit={submit}
-      className="flex max-w-xl flex-col gap-3 rounded-xl border border-border p-4"
+    <Dialog
+      open
+      onOpenChange={(open) => {
+        if (!open && !add.isPending) onDone()
+      }}
     >
-      <div className="flex flex-wrap gap-2">
-        <Select
-          value={provider}
-          onValueChange={(v) => {
-            setProvider(v as typeof provider)
-            setKind(v === "codex" ? "login" : "api_key")
-            setSecret("")
-            setFileError("")
+      <DialogContent className="sm:max-w-md" showCloseButton={!add.isPending}>
+        <DialogTitle>
+          {account ? `Reconnect ${accountLabel(account)}` : "Connect a model account"}
+        </DialogTitle>
+        <DialogDescription>
+          {account ? "This replaces the credentials for all agents using this account. " : ""}
+          Credentials are encrypted when saved. Saving doesn’t check provider access.
+        </DialogDescription>
+        <form
+          data-testid="account-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (valid && !add.isPending) add.mutate()
           }}
+          className="flex flex-col gap-3"
         >
-          <SelectTrigger data-testid="account-provider" aria-label="Provider" className="w-32">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="claude">Claude</SelectItem>
-            <SelectItem value="codex">Codex</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select
-          value={kind}
-          onValueChange={(v) => {
-            setKind(v as typeof kind)
-            setSecret("")
-            setFileError("")
-          }}
-        >
-          <SelectTrigger data-testid="account-kind" aria-label="Kind" className="w-40">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="api_key">API key</SelectItem>
-            {provider === "claude" && <SelectItem value="oauth">OAuth token</SelectItem>}
-            {provider === "codex" && <SelectItem value="login">My Codex plan</SelectItem>}
-          </SelectContent>
-        </Select>
-      </div>
-      <Input
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        placeholder="Name it (optional), e.g. Work Max plan"
-        aria-label="Name"
-        data-testid="account-name"
-        maxLength={80}
-      />
-      {kind === "login" ? (
-        <label className="flex flex-col gap-3 text-sm">
-          <span>
-            Sign in with <code>codex login</code>, then choose <code>~/.codex/auth.json</code>.
-          </span>
-          <Input
-            type="file"
-            accept=".json,application/json"
-            aria-label="Codex login file"
-            data-testid="account-login-file"
-            onChange={async (e) => {
-              setSecret("")
-              setFileError("")
-              const file = e.target.files?.[0]
-              if (!file) return
-              if (file.size > 20_000) return setFileError("Choose your Codex auth.json file.")
-              try {
-                setSecret(await file.text())
-              } catch {
-                setFileError("Couldn’t read that file. Choose it again.")
-              }
-            }}
-          />
-          <span className="text-muted-foreground">
-            Saved encrypted. Only tasks that use this account can read it.
-          </span>
-          {fileError && (
-            <span role="alert" className="text-destructive">
-              {fileError}
-            </span>
+          <div className="flex flex-wrap gap-2">
+            <Select
+              disabled={!!account || add.isPending}
+              value={provider}
+              onValueChange={(v) => {
+                setProvider(v as typeof provider)
+                setKind(v === "codex" ? "login" : "api_key")
+                setSecret("")
+                setFile(null)
+                add.reset()
+              }}
+            >
+              <SelectTrigger data-testid="account-provider" aria-label="Provider" className="w-32">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="claude">Claude</SelectItem>
+                <SelectItem value="codex">Codex</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              disabled={add.isPending}
+              value={kind}
+              onValueChange={(v) => {
+                setKind(v as typeof kind)
+                setSecret("")
+                setFile(null)
+                add.reset()
+              }}
+            >
+              <SelectTrigger data-testid="account-kind" aria-label="Kind" className="w-40">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="api_key">API key</SelectItem>
+                {provider === "claude" && <SelectItem value="oauth">OAuth token</SelectItem>}
+                {provider === "codex" && <SelectItem value="login">My Codex plan</SelectItem>}
+              </SelectContent>
+            </Select>
+          </div>
+          {!account && (
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Name it (optional), e.g. Work Max plan"
+              aria-label="Name"
+              data-testid="account-name"
+              maxLength={80}
+            />
           )}
-        </label>
-      ) : (
-        <Textarea
-          value={secret}
-          onChange={(e) => setSecret(e.target.value)}
-          placeholder={`Paste the ${KIND[kind]}`}
-          aria-label="Secret"
-          data-testid="account-secret"
-          className="font-mono"
-          autoComplete="off"
-          spellCheck={false}
-        />
-      )}
-      {canShare && (
-        <Label className="flex items-center gap-2 text-sm font-normal">
-          <Checkbox
-            checked={shared}
-            onCheckedChange={(v) => setShared(v === true)}
-            data-testid="account-shared"
-          />
-          Share with the workspace
-        </Label>
-      )}
-      <div className="flex items-center gap-2">
-        <Button
-          type="submit"
-          size="sm"
-          data-testid="account-save"
-          disabled={secret.trim().length < 8}
-          loading={add.isPending}
-        >
-          {provider === "codex" && options.data?.device_login
-            ? "Check and connect"
-            : "Save account"}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          data-testid="account-cancel"
-          onClick={onDone}
-        >
-          Cancel
-        </Button>
-      </div>
-    </form>
+          {kind === "login" ? (
+            <label className="flex flex-col gap-3 text-sm">
+              <span>
+                Sign in with <code>codex login</code>, then choose <code>~/.codex/auth.json</code>.
+              </span>
+              <Input
+                type="file"
+                accept=".json,application/json"
+                aria-label="Codex login file"
+                data-testid="account-login-file"
+                onChange={(e) => {
+                  setFile(e.target.files?.[0] ?? null)
+                  add.reset()
+                }}
+              />
+              {tooLarge && (
+                <span role="alert" className="text-destructive">
+                  Choose your Codex auth.json file.
+                </span>
+              )}
+            </label>
+          ) : (
+            <Input
+              type="password"
+              value={secret}
+              onChange={(e) => setSecret(e.target.value)}
+              placeholder={`Paste the ${KIND[kind]}`}
+              aria-label="Secret"
+              data-testid="account-secret"
+              className="font-mono"
+              autoComplete="off"
+              spellCheck={false}
+            />
+          )}
+          {!account && canShare && (
+            <Label className="flex items-center gap-2 text-sm font-normal">
+              <Checkbox
+                checked={shared}
+                onCheckedChange={(v) => setShared(v === true)}
+                data-testid="account-shared"
+              />
+              Share with the workspace
+            </Label>
+          )}
+          {add.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {add.error.message}
+            </p>
+          )}
+          <div className="flex items-center gap-2">
+            <Button
+              type="submit"
+              size="sm"
+              data-testid="account-save"
+              disabled={!valid}
+              loading={add.isPending}
+            >
+              {account ? "Reconnect" : "Save account"}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="account-cancel"
+              disabled={add.isPending}
+              onClick={() => onDone()}
+            >
+              Cancel
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
   )
 }

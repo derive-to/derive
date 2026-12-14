@@ -13,13 +13,12 @@ import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { describe, expect, it } from "vitest"
-import { WebSocketServer } from "ws"
 import { loadJobRunnerConfig } from "../src/job-runner.js"
 import { claudeCode } from "../src/providers/claude-code.js"
 import { gitReadEnv, prepareRepo, pullRequestFor } from "../src/repo.js"
 import { OUTPUT_CONTRACT, parseAnswer, resolveArtifactHtml, runAgent } from "../src/runner.js"
 import { runSession } from "../src/session.js"
-import { sessionApi, sessionCommand } from "../src/sessions.js"
+import { sessionCommand } from "../src/sessions.js"
 import { materializeSkills, skillDigest, skillSlug, writeSkill } from "../src/skills.js"
 
 describe("parseAnswer", () => {
@@ -789,12 +788,8 @@ describe("cloud sessions", () => {
 
 describe("cloud session SSH transport", () => {
   const bin = join(import.meta.dirname, "..", "bin", "derive.js")
-  const payload = Buffer.from(Array.from({ length: 153_600 }, (_, i) => i % 256))
-  const claim = "2026-01-01T00:00:00.000Z"
   const fixture = async ({
     access = {},
-    peer = "echo",
-    direct = false,
     hold = false,
     specialPaths = false,
     specialIdentity = false,
@@ -813,21 +808,7 @@ describe("cloud session SSH transport", () => {
       const made = spawnSync("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-f", file])
       expect(made.status).toBe(0)
     }
-    const signed = spawnSync("ssh-keygen", [
-      "-q",
-      "-s",
-      join(dir, "ca"),
-      "-I",
-      "test",
-      "-n",
-      "ortam",
-      "-V",
-      "-1m:+5m",
-      `${key}.pub`,
-    ])
-    expect(signed.status).toBe(0)
     const hostKey = readFileSync(join(dir, "ca.pub"), "utf8").trim()
-    const certificate = readFileSync(`${key}-cert.pub`, "utf8").trim()
     const knownHosts = join(dir, "known_hosts")
     writeFileSync(knownHosts, "existing-host sentinel\n")
     const record = join(dir, "ssh-record.json")
@@ -836,7 +817,6 @@ describe("cloud session SSH transport", () => {
       executable,
       `#!${process.execPath}
 import { writeFileSync, readFileSync, statSync } from 'node:fs'
-import { connect } from 'node:net'
 import { spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 const args = process.argv.slice(2)
@@ -851,38 +831,12 @@ const identity = resolve(args[args.indexOf('-i') + 1])
 const identityKey = spawnSync('ssh-keygen', ['-y', '-f', identity], {encoding:'utf8'})
 if (identityKey.status !== 0) { process.stderr.write(identityKey.stderr); process.exit(identityKey.status ?? 1) }
 writeFileSync(process.env.SSH_RECORD, JSON.stringify({ args, known, certificate, identity, identityPublicKey: identityKey.stdout.trim(), identityMode: statSync(identity).mode & 511, hostKey: known && readFileSync(known, 'utf8'), cert: certificate && readFileSync(certificate, 'utf8'), mode: known && (statSync(known).mode & 511), certMode: certificate && (statSync(certificate).mode & 511), dirMode: known && (statSync(known.slice(0, known.lastIndexOf('/'))).mode & 511) }))
-if (process.env.SSH_DIRECT === '1') process.exit(0)
-const expected = Buffer.from(Array.from({length:153600}, (_,i)=>i%256))
-const socket = connect(Number(args[args.indexOf('-p')+1]), '127.0.0.1', () => socket.write(expected))
-let chunks = [], bytes = 0
-socket.on('data', data => {
-  chunks.push(data); bytes += data.length
-  if (bytes === expected.length) {
-    if (!Buffer.concat(chunks).equals(expected)) process.exit(9)
-    if (process.env.SSH_HOLD === '1') process.stdout.write('SSH_READY\\n')
-    else { socket.end(); process.exit(0) }
-  }
-})
-socket.on('error', () => process.exit(8))
-socket.on('end', () => process.exit(7))
+if (process.env.SSH_HOLD === '1') { process.stdout.write('SSH_READY\\n'); setInterval(() => {}, 1000) }
 `,
     )
     chmodSync(executable, 0o755)
     const upgradeRequests = []
-    const frames = []
     const publicKeys = []
-    const sockets = new Set()
-    const wss = new WebSocketServer({ noServer: true })
-    wss.on("connection", (ws) => {
-      sockets.add(ws)
-      ws.on("close", () => sockets.delete(ws))
-      ws.on("message", (data, binary) => {
-        frames.push({ data: Buffer.from(data), binary })
-        if (peer === "text") ws.send("invalid text")
-        else if (peer === "oversize") ws.send(Buffer.alloc(1_048_577))
-        else ws.send(data, { binary: true })
-      })
-    })
     const server = createServer((req, res) => {
       let body = ""
       req.on("data", (chunk) => {
@@ -903,16 +857,9 @@ socket.on('end', () => process.exit(7))
           publicKeys.push(JSON.parse(body).public_key)
           return res.end(
             JSON.stringify({
-              ...(direct
-                ? { host: "127.0.0.1", port: 2222, user: "root" }
-                : {
-                    transport: "websocket",
-                    user: "ortam",
-                    certificate,
-                    certificate_expires_at: new Date(Date.now() + 300_000).toISOString(),
-                    tunnel_path: "/v1/jobs/job_session/ssh",
-                    claim,
-                  }),
+              host: "127.0.0.1",
+              port: 2222,
+              user: "root",
               host_key: hostKey,
               tmux_session: "derive",
               ...access,
@@ -922,13 +869,9 @@ socket.on('end', () => process.exit(7))
         res.end(JSON.stringify(task))
       })
     })
-    server.on("upgrade", (req, socket, head) => {
-      upgradeRequests.push({ url: req.url, headers: req.headers })
-      if (peer === "refuse") {
-        socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
-        return
-      }
-      wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws, req))
+    server.on("upgrade", (req, socket) => {
+      upgradeRequests.push(req.url)
+      socket.destroy()
     })
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
     const url = `http://127.0.0.1:${server.address().port}`
@@ -965,7 +908,6 @@ socket.on('end', () => process.exit(7))
             PATH: `${dir}:${process.env.PATH}`,
             SSH_RECORD: record,
             TMPDIR: sessionTmp,
-            SSH_DIRECT: direct ? "1" : "",
             SSH_HOLD: hold ? "1" : "",
           },
         },
@@ -995,16 +937,11 @@ socket.on('end', () => process.exit(7))
       dir,
       record,
       key,
-      certificate,
       hostKey,
-      frames,
       upgradeRequests,
       publicKeys,
-      sockets,
       run,
       async close() {
-        for (const socket of sockets) socket.terminate()
-        wss.close()
         server.closeAllConnections()
         await new Promise((resolve) => server.close(resolve))
         rmSync(dir, { recursive: true, force: true })
@@ -1012,7 +949,7 @@ socket.on('end', () => process.exit(7))
     }
   }
 
-  it("attaches and forwards through a binary authenticated tunnel, preserving bytes and cleaning private files", async () => {
+  it("attaches and forwards through OpenSSH, cleaning private files", async () => {
     const f = await fixture()
     try {
       const paths = []
@@ -1022,10 +959,8 @@ socket.on('end', () => process.exit(7))
         const record = JSON.parse(readFileSync(f.record, "utf8"))
         paths.push(record.known)
         expect(record.mode).toBe(0o600)
-        expect(record.certMode).toBe(0o600)
         expect(record.dirMode).toBe(0o700)
         expect(record.hostKey).toBe(`derive-session ${f.hostKey}\n`)
-        expect(record.cert.trim()).toBe(f.certificate)
         expect(record.args).toContain("StrictHostKeyChecking=yes")
         expect(record.args).toContain("IdentitiesOnly=yes")
         expect(record.identityPublicKey.split(/\s+/).slice(0, 2)).toEqual(
@@ -1036,12 +971,8 @@ socket.on('end', () => process.exit(7))
         expect(existsSync(f.key)).toBe(true)
         expect(record.args).not.toContain("test-session-token")
         expect(existsSync(record.known)).toBe(false)
-        expect(existsSync(record.certificate)).toBe(false)
         if (command === "attach") expect(record.args.at(-1)).toContain("tmux attach -t derive")
         else expect(record.args).toContain("3333:127.0.0.1:3000")
-        expect(f.frames.every((frame) => frame.binary && frame.data.length <= 32_768)).toBe(true)
-        expect(Buffer.concat(f.frames.map((frame) => frame.data))).toEqual(payload)
-        f.frames.length = 0
       }
       expect(paths[0]).not.toBe(paths[1])
       expect(readFileSync(join(f.dir, "known_hosts"), "utf8")).toBe("existing-host sentinel\n")
@@ -1049,13 +980,7 @@ socket.on('end', () => process.exit(7))
         readFileSync(`${f.key}.pub`, "utf8").trim(),
         readFileSync(`${f.key}.pub`, "utf8").trim(),
       ])
-      expect(f.upgradeRequests).toHaveLength(2)
-      for (const request of f.upgradeRequests) {
-        expect(request.url).toBe("/v1/jobs/job_session/ssh")
-        expect(request.headers.authorization).toBe("Bearer test-session-token")
-        expect(request.headers["x-derive-workspace"]).toBe("org_cli")
-        expect(request.headers["x-derive-job-claim"]).toBe(claim)
-      }
+      expect(f.upgradeRequests).toHaveLength(0)
     } finally {
       await f.close()
     }
@@ -1067,12 +992,9 @@ socket.on('end', () => process.exit(7))
       const result = await f.run().done
       expect(result.code, result.stderr).toBe(0)
       const record = JSON.parse(readFileSync(f.record, "utf8"))
-      expect(record.cert.trim()).toBe(f.certificate)
       expect(record.hostKey).toBe(`derive-session ${f.hostKey}\n`)
       expect(record.known).toContain('private spaces "quote" \\slash %tokens ${UNSET_SSH_VARIABLE}')
       expect(existsSync(record.known)).toBe(false)
-      expect(existsSync(record.certificate)).toBe(false)
-      expect(Buffer.concat(f.frames.map((frame) => frame.data))).toEqual(payload)
     } finally {
       await f.close()
     }
@@ -1090,35 +1012,16 @@ socket.on('end', () => process.exit(7))
       expect(record.identityMode).toBe(0o600)
       expect(existsSync(record.identity)).toBe(false)
       expect(existsSync(f.key)).toBe(true)
-      expect(Buffer.concat(f.frames.map((frame) => frame.data))).toEqual(payload)
     } finally {
       await f.close()
     }
   })
 
   it.each([
-    "text",
-    "oversize",
-    "refuse",
-  ])("fails closed for %s from the tunnel and removes its files", async (peer) => {
-    const f = await fixture({ peer })
-    try {
-      const result = await f.run().done
-      expect(result.code, result.stderr).toBe(1)
-      expect(result.stderr).toMatch(/SSH tunnel/)
-      const record = JSON.parse(readFileSync(f.record, "utf8"))
-      expect(existsSync(record.known)).toBe(false)
-      expect(existsSync(record.certificate)).toBe(false)
-    } finally {
-      await f.close()
-    }
-  })
-
-  it.each([
-    { certificate_expires_at: "2020-01-01T00:00:00.000Z" },
-    { certificate: "ssh-ed25519 ordinary-key" },
-    { tunnel_path: "https://other.example/v1/jobs/job_session/ssh" },
-    { tunnel_path: "/v1/jobs/other/ssh" },
+    { transport: "websocket" },
+    { host: "bad host" },
+    { port: 65536 },
+    { user: "" },
     { host_key: "ssh-ed25519 key\ninjected" },
     { tmux_session: "derive; malicious" },
   ])("rejects invalid attachment details before invoking SSH (%j)", async (access) => {
@@ -1134,7 +1037,7 @@ socket.on('end', () => process.exit(7))
   })
 
   it("keeps the direct Boat response working with a separate pinned-host file", async () => {
-    const f = await fixture({ direct: true })
+    const f = await fixture()
     try {
       const result = await f.run().done
       expect(result.code, result.stderr).toBe(0)
@@ -1150,7 +1053,7 @@ socket.on('end', () => process.exit(7))
   })
 
   it("keeps OpenSSH's persistent host trust when Boat returns no host key", async () => {
-    const f = await fixture({ direct: true, access: { host_key: null } })
+    const f = await fixture({ access: { host_key: null } })
     try {
       const result = await f.run().done
       expect(result.code, result.stderr).toBe(0)
@@ -1169,7 +1072,7 @@ socket.on('end', () => process.exit(7))
     }
   })
 
-  it("interrupts a forwarded session and tears down its relay", async () => {
+  it("interrupts a forwarded session and removes temporary files", async () => {
     const f = await fixture({ hold: true })
     const run = f.run("forward")
     try {
@@ -1184,27 +1087,10 @@ socket.on('end', () => process.exit(7))
       expect(result.code).toBe(130)
       const record = JSON.parse(readFileSync(f.record, "utf8"))
       expect(existsSync(record.known)).toBe(false)
-      expect(existsSync(record.certificate)).toBe(false)
     } finally {
       run.child.kill("SIGKILL")
       await f.close()
     }
-  })
-
-  it("refuses arbitrary URLs and non-task paths in the authenticated tunnel capability", () => {
-    const api = sessionApi({
-      server: "https://derive.example",
-      token: "test-session-token",
-      workspaceId: "org_cli",
-    })
-    for (const path of [
-      "https://other.example/ssh",
-      "//other.example/ssh",
-      "/v1/jobs/job_session/ssh?token=x",
-      "/v1/jobs/../ssh",
-      "/v1/artifacts/x/ssh",
-    ])
-      expect(() => api.openSshTunnel(path, claim)).toThrow(/invalid SSH tunnel/)
   })
 })
 

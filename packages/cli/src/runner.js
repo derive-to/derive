@@ -434,15 +434,6 @@ export async function runAgent(provider, opts) {
   return r.ok ? { ok: true, answer: r.value } : r
 }
 
-// The model-auth env the runner OWNS: every token var the provider CLIs read, CODEX_HOME
-// (which points Codex at a login's auth.json), and the base-URL vars (a host value could
-// silently redirect the injected token to a proxy). Only the resolved per-user credential may
-// set these, so any inherited value is STRIPPED before a spawn (see the session loop). This is
-// what makes a stray global token OR login on the host un-billable and un-exfiltratable: there
-// is no ambient fallback, and no leftover env can override or redirect the injected plan.
-// (Defense in depth on top of the deploy invariant that the runner image carries no host
-// `~/.codex` / `~/.claude` login and no baked model token.) Ortam mode explicitly
-// restores these values from its single-owner sandbox, which also owns login files.
 const MODEL_TOKEN_ENV = [
   "CLAUDE_CODE_OAUTH_TOKEN",
   "ANTHROPIC_API_KEY",

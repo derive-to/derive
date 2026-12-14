@@ -1,12 +1,3 @@
-// ---- Agents, jobs, triggers, accounts (the agent model) ------------------------------------
-//
-// ONE object does work: an Agent. It has instructions (an artifact), what it can reach, and a
-// machine: `owner` (the owner's CLI runner, or their own coding session over MCP, pulling work)
-// or `derive` (an Ortam sandbox that keeps its files between jobs). Every unit of work is a Job:
-// someone asked, a trigger fired, or a graph job opened one of its nodes. One lifecycle, one
-// lease, one attempt counter, one transcript. A Trigger is standing configuration that creates
-// jobs; an Account is the credential a machine uses to call a model.
-
 export type AgentMachine = "owner" | "derive"
 
 /** The agent id the built-in Derive's jobs carry (an @Derive thread in Slack). No agent row has
@@ -162,7 +153,9 @@ export interface JobResult {
   git?: { repo: string; branch: string | null; commit: string | null }
   compute?: {
     turn: string
-    provider: "ortam" | "boat"
+    /** Historical receipts keep the original provider even after it is retired. */
+    provider: string
+    connection_id?: string
     sandbox_id: string
     started_at: string
     stopped_at: string
@@ -600,12 +593,12 @@ export interface AgentModelStore<Agent = unknown> {
   getAccount(id: string): Promise<AccountRecord | null>
   /** A workspace's accounts; with `userId`, only that person's plus the shared pool. */
   listAccounts(orgId: string, userId?: string): Promise<AccountRecord[]>
-  /** With an expected ciphertext, replace a credential only if it is still current. */
   updateAccount(
     id: string,
     orgId: string,
     patch: AccountPatch,
     expectSecretEnc?: string | null,
+    expectOwner?: string,
   ): Promise<AccountRecord | null>
   deleteAccount(id: string, orgId: string): Promise<boolean>
 }

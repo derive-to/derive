@@ -9,7 +9,7 @@ Connections grant access; instructions do not.
 
 ## Start an agent
 
-1. Connect Boat or Ortam in Settings → Connections.
+1. Connect Boat in Settings → Connections.
 2. Connect a plan or API key in Settings → Model accounts.
 3. Open Agents → New agent.
 4. Describe the work. Use Chat to write the skill if useful.
@@ -36,24 +36,16 @@ The roster returns server-calculated ask and manage permissions from one members
 Task submission checks the same policy and the caller’s scope.
 A read-only OAuth grant cannot start work. Narrow grants retain their existing management scope.
 
-Connect with Codex opens a guided device approval. An isolated Boat runs the official Codex
-app-server. The person approves on Codex, then a small model call checks access.
-The connection becomes ready only after that check. The check uses plan allowance or API credit.
-It is separate from the task cost ledger. Accounts stay private unless an owner selects sharing.
-Importing a Codex login or API key uses the same check when Boat is enabled.
-Other imports show Access not checked yet. Connecting accounts cannot be assigned to a new agent.
-
-Reconnect keeps the account ID and agent assignments. Queued cloud tasks wait before compute
-allocation. Cancel restores the previous encrypted credential. Expired attempts hide their code.
-Retry replaces the attempt. Scoped callbacks cannot complete an expired or replaced attempt.
-Connection sandboxes have a ten-minute TTL and archive after success, failure, or cancellation.
+Adding a model account stores an encrypted credential without starting a sandbox or
+calling the model. The account starts unchecked. Reconnecting replaces the credential
+and preserves the account ID, name, sharing and agent assignments.
 
 Codex plan accounts use the official CLI's `auth.json` file. The account value stays encrypted.
 Cloud runners require memory-backed `/dev/shm` storage for login files and the model home.
 They fail before model startup if that storage is unavailable. Saved sandbox disks do not retain it.
 The runner also removes the private directory after a normal task return.
 Owner runners use the operating system's temporary directory.
-Codex OAuth-token accounts are not supported. Plan connections require a workspace Boat connection.
+Codex OAuth-token accounts are not supported.
 The runner saves changed Codex credentials before reporting. A claim and credential version fence
 each write. A stale task cannot overwrite a reconnect or another refresh.
 
@@ -62,55 +54,16 @@ Use trusted skills and repositories for this pilot. Tmpfs prevents disk persiste
 it does not hide the account from the active task. A credential proxy needs separate qualification
 before running untrusted code with a personal plan account.
 
-## Select the sandbox provider
+## Connect Boat
 
-The existing controller uses `SandboxClient`. Ortam and Boat implement that interface.
-Agents, jobs, claims, schedules, and permissions stay in Derive.
+Set `DERIVE_RUNNER_PATH` to the pinned CLI path in the sandbox. See
+[agent configuration](../apps/docs/content/self-hosting/configuration.md#agents-and-their-machines).
+A workspace owner selects **Connect Boat** in Settings → Connections.
+Derive verifies and encrypts the key. Tasks never receive it. Disconnecting stops work
+and archives sandboxes. Derive keeps the encrypted key for cleanup.
 
-Set the default provider and pinned runner on the deployment. Workspace connections override the default:
-
-```sh
-DERIVE_SANDBOX_PROVIDER=boat
-DERIVE_ORTAM_RUNNER_PATH=/home/ortam/derive-runtime/0.8.3/node_modules/@derive-to/cli/bin/derive.js
-```
-
-A workspace owner opens Settings → Connections → Connect sandbox, then selects Boat or Ortam.
-Derive verifies the account and encrypts the key. The controller holds it; tasks never receive it.
-Each workspace uses its own connection. The runner-path setting keeps its existing name.
-No deployment secret is needed for a workspace connection.
-
-Ortam takes one API key as the bearer on every request. A key has no scopes and the API has no
-"who am I" call, so nothing names the organization behind a key, and a sandbox a key cannot see
-reads as not found. Derive therefore treats each key as its own account: to change a workspace's
-key, disconnect first, which retires its sandboxes under the old key. The deployment's managed
-key has no such guard; rotate it only within its Ortam organization.
-A sandbox is created stopped; its first command starts it. Commands run as `developer`, and the
-adapter keeps Derive's files under `/home/ortam` on the saved disk. The base image carries Node.
-Ortam never stops a running sandbox by itself, so the machine carries its own stop. The adapter
-installs a small service on the saved disk that powers the machine off at a deadline (Ortam
-saves its files and reports it stopped). Every command the adapter submits first sets that
-deadline to the command's budget plus ten minutes, and will not run if it cannot. The service
-starts with the machine, so one that something else woke still powers off, fifteen minutes
-after boot: an SSH login starts a stopped sandbox by itself. For the same reason the adapter
-removes the SSH keys Derive listed whenever it stops or resumes a sandbox; a running machine
-handed from one turn of a task to the next keeps them. The task runs as a user with sudo, so
-this bounds a machine nobody is driving, not one whose occupant works to keep it up; the
-controller stopping the machine at the end of each turn remains the ordinary path.
-Ortam has two sizes. Small is Small; Standard and anything larger are its Medium.
-The ordinary job launch installs the pinned Derive CLI. No custom environment or template is created.
-A task's Ortam compute cost is its share of each start's charge, from the sandbox's usage report.
-
-Disconnect before changing providers. The controller retains the old key for cleanup.
-Replacement waits until all agent sandboxes finish retirement and pending model sign-in is cancelled.
-Ortam retirement deletes agent sandboxes and their saved files. Boat retirement archives them.
-The disconnect confirmation explains this difference. Provider, API URL, identity, and connection
-stay pinned for the sandbox's life. Each sandbox retains an encrypted cleanup credential so a
-replacement race cannot strand it. Same-account rotation uses the current key. Existing deployment-managed Ortam sandboxes keep the
-deployment's key; a workspace connection does not take them over.
-
-Codex device sign-in currently needs a Boat connection. Saved plan logins and model API keys run
-on either provider. Ortam users import their login or model key in Model accounts.
-Managed Ortam machines remain available to allowlisted workspaces under the deployment's key.
+Model accounts are separate. A person can add or reconnect their account without
+starting a sandbox. Owner runners work without Boat.
 
 Boat creates a Small sandbox in the connected account's personal wallet.
 Runner setup accepts an optional company snapshot for new agents. The controller freezes its
@@ -200,7 +153,6 @@ model receipts, report contents, and the verified stop. Never publish cookies or
 Stop local servers started for a check. Leave explicitly requested preview workflows available.
 Verify task compute releases after each run. Do not disable the existing daily scheduler.
 
-The guided device approval, verified login import, and a task on the new account pass live.
 The refresh route passes real claim and stale-version checks. Long-lived provider token rotation
 still needs qualification. Hosted deployment, gateway execution, GitHub/Google sign-in, external
 notifications, and secret-provider sync also need separate live qualification.

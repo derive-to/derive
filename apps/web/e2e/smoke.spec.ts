@@ -846,19 +846,89 @@ test("Agents home groups agents by where they run, and a leftover can be removed
   await expect(owner).toHaveURL(/\/agents$/)
 })
 
-test("New agent is a prompt to paste into a coding session", async ({ owner }, testInfo) => {
+test("New agent uses an owner runner and a saved Codex plan without cloud compute", async ({
+  owner,
+}, testInfo) => {
+  const calls: string[] = []
+  owner.on("request", (r) => {
+    const path = new URL(r.url()).pathname
+    if (path.startsWith("/v1/accounts") || path.startsWith("/v1/runtime/")) calls.push(path)
+  })
   await owner.goto("/agents")
   await owner.getByTestId("agents-new").click()
   await expect(owner).toHaveURL(/\/agents\/new$/)
-  const prompt = owner.getByTestId("new-agent-prompt")
-  await expect(prompt).toContainText("agents tool")
-  await expect(prompt).toContainText("<what it should do>")
-  const example = owner.getByTestId("new-agent-example").first()
-  const line = (await example.textContent()) ?? ""
-  await example.click()
-  await expect(prompt).toContainText(line)
-  await expect(prompt).not.toContainText("<what it should do>")
+  await owner.getByTestId("new-agent-example-coding").click()
+  await expect(owner.getByTestId("new-agent-machine-derive")).toBeDisabled()
+  await expect(owner.getByTestId("new-agent-machine-owner")).toHaveAttribute("data-state", "on")
+  await expect(owner.getByTestId("new-agent-draft")).toBeDisabled()
+  await expect(owner.getByTestId("new-agent-go")).toBeEnabled()
+  await owner.getByTestId("new-agent-connect-plan").click()
+  await owner.screenshot({ path: testInfo.outputPath("codex-plan.png"), fullPage: true })
+  await owner.getByTestId("account-login-file").setInputFiles({
+    name: "auth.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ tokens: { access_token: "fixture only" } })),
+  })
+  await owner.getByTestId("account-save").click()
+  await expect(owner.getByTestId("new-agent-account")).toHaveValue(/^acct_/)
+  await expect(owner.getByText("Access not checked yet")).toBeVisible()
+  expect(calls.every((path) => path === "/v1/accounts")).toBeTruthy()
   await owner.screenshot({ path: testInfo.outputPath("new-agent.png"), fullPage: true })
+  await owner.getByTestId("new-agent-go").click()
+  await expect(owner.getByTestId("new-agent-runner-command")).toContainText("runner serve")
+  await owner.getByTestId("new-agent-runner-done").click()
+  await expect(owner).toHaveURL(/\/agents\/ag_/)
+  const { agents } = await (await owner.request.get("/v1/agents")).json()
+  const coding = agents.find((a: { name: string }) => a.name === "Coding")
+  expect(coding).toMatchObject({
+    machine: "owner",
+    provider: "codex",
+    account_id: expect.stringMatching(/^acct_/),
+  })
+  await owner.goto("/settings/accounts")
+  await owner.getByTestId(`account-reconnect-${coding.account_id}`).click()
+  await owner.getByTestId("account-kind").click()
+  await owner.getByRole("option", { name: "API key" }).click()
+  await owner.getByTestId("account-secret").fill("fixture replacement")
+  await owner.getByTestId("account-save").click()
+  await expect(owner.getByTestId(`account-${coding.account_id}`)).toContainText("API key")
+  await expect(
+    owner.getByTestId("accounts").getByRole("button", { name: "Reconnect" }),
+  ).toHaveCount(1)
+  expect(calls.every((path) => path === "/v1/accounts")).toBeTruthy()
+})
+
+test("a failed first task opens the saved agent instead of retrying on a different machine", async ({
+  owner,
+}) => {
+  await owner.request.post("/v1/accounts", {
+    data: { provider: "codex", kind: "api_key", secret: "fixture-key" },
+  })
+  await owner.route("**/v1/agents/runtime", (route) =>
+    route.fulfill({ json: { enabled: true, provider: "boat" } }),
+  )
+  const machines: string[] = []
+  await owner.route("**/v1/agents", (route) => {
+    if (route.request().method() !== "POST") return route.continue()
+    const input = route.request().postDataJSON()
+    machines.push(input.machine)
+    return route.fulfill({
+      status: 201,
+      json: { ...input, id: "ag_saved", token: "fixture", runner_command: null },
+    })
+  })
+  await owner.route("**/v1/jobs", (route) =>
+    route.request().method() === "POST"
+      ? route.fulfill({ status: 409, json: { error: "Could not start task" } })
+      : route.continue(),
+  )
+  await owner.goto("/agents/new")
+  await owner.getByTestId("new-agent-example-check-a-release").click()
+  await owner.getByTestId("new-agent-machine-derive").click()
+  await owner.getByTestId("new-agent-go").click()
+  await expect(owner.getByTestId("new-agent-open")).toBeVisible()
+  await expect(owner.getByTestId("new-agent-machine-owner")).toHaveCount(0)
+  expect(machines).toEqual(["derive"])
 })
 
 test("an agent's page answers, retries, and changes the agent", async ({ owner }, testInfo) => {
@@ -964,13 +1034,15 @@ test("Settings lists the machines agents run on and the accounts they use", asyn
 
   await owner.goto("/settings/accounts")
   await owner.getByTestId("account-connect").click()
+  await owner.getByTestId("account-provider").click()
+  await owner.getByRole("option", { name: "Claude" }).click()
   await owner.getByTestId("account-secret").fill("sk-test-e2e-key-abcd")
   await owner.getByTestId("account-save").click()
   const row = owner.getByTestId("accounts").locator("[data-testid^=account-acct_]")
   await expect(row).toContainText("Your Claude")
   await expect(row).toContainText("abcd")
   await owner.screenshot({ path: testInfo.outputPath("settings-accounts.png"), fullPage: true })
-  await owner.getByTestId("accounts").getByRole("button", { name: "Remove" }).click()
+  await owner.getByTestId("accounts").getByRole("button", { name: "Disconnect" }).click()
   await owner.getByTestId("account-disconnect-confirm").click()
   await expect(owner.getByTestId("accounts")).toHaveCount(0)
 })

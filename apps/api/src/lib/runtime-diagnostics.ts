@@ -24,17 +24,10 @@ export function runtimeFailureReason(error: unknown): string {
     }
     if (e.message === "Runtime or pinned Context is unavailable to this run")
       return "admission_conflict"
-    // Ortam's answer, never its body: an HTTP status with the endpoint's first segment
-    // (lib/ortam-client.ts OrtamHttpError), a response that failed its schema, or one of the
-    // client's own fixed messages ("Ortam request outcome is unknown"). None carries a value.
-    const path = (e as { path?: unknown }).path
-    if (typeof (e as { status?: unknown }).status === "number" && typeof path === "string")
-      return `ortam_http_${(e as { status: number }).status} /${path.split(/[/?]/)[1] ?? ""}`
     if ((e as { name?: unknown }).name === "ZodError") return "unexpected_response_shape"
     if (typeof e.message === "string" && /^boat\.dev returned HTTP \d{3}$/.test(e.message))
       return e.message
     if (typeof e.message === "string" && /^boat\.dev [A-Za-z ]+$/.test(e.message)) return e.message
-    if (typeof e.message === "string" && /^Ortam [A-Za-z ./()-]+$/.test(e.message)) return e.message
     error = e.cause
   }
   return "unknown"

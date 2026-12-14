@@ -12,15 +12,17 @@ import { useApiMutation } from "@/lib/use-api-mutation"
 import { SettingsListSkeleton } from "./settings-list-skeleton"
 
 export function CloudConnection() {
-  const connection = useQuery({ queryKey: ["compute-connection"], queryFn: api.computeConnection })
+  const connection = useQuery({
+    queryKey: ["compute-connection", "boat"],
+    queryFn: api.computeConnection,
+  })
   const [editing, setEditing] = useState(false)
   const [removing, setRemoving] = useState(false)
-  const [provider, setProvider] = useState<"boat" | "ortam">("ortam")
   const [value, setValue] = useState("")
   const [snapshot, setSnapshot] = useState<string | null>(null)
-  const invalidate = [["compute-connection"], ["agents"], ["account-login-options"]]
+  const invalidate = [["compute-connection"], ["agents"]]
   const connect = useApiMutation({
-    mutationFn: () => api.connectCompute(value.trim(), provider),
+    mutationFn: () => api.connectCompute(value.trim()),
     invalidate,
     onSuccess: () => {
       setValue("")
@@ -49,39 +51,21 @@ export function CloudConnection() {
       </SettingsGroup>
     )
   const cn = connection.data
-  const editingLabel = provider === "boat" ? "boat.dev" : "Ortam"
-  const label = cn.connected
-    ? cn.provider === "boat"
-      ? "boat.dev"
-      : "Ortam"
-    : editing
-      ? editingLabel
-      : cn.managed
-        ? "Derive cloud"
-        : "Your sandbox"
   const status = !cn.available
     ? "Cloud compute isn't enabled on this server yet."
     : cn.connected
-      ? cn.managed
-        ? "Your own account runs this workspace's cloud work. Disconnect it to go back to Derive cloud."
-        : "Connected for everyone in this workspace."
-      : cn.managed
-        ? "Included. Cloud tasks and sessions run on Derive's machines."
-        : cn.can_manage
-          ? "Connect your company's sandbox account once, for everyone in this workspace."
-          : "Ask a workspace owner to connect a sandbox."
+      ? "Connected for everyone in this workspace."
+      : cn.can_manage
+        ? "Connect your Boat account to run cloud tasks for this workspace."
+        : "Ask a workspace owner to connect Boat."
   return (
     <div data-testid="compute-connection">
       <SettingsGroup
         title="Cloud compute"
-        description={
-          cn.managed && !cn.connected
-            ? "Connect your own boat.dev or Ortam account instead to run on it and pay that provider directly. Model accounts and API keys are separate."
-            : "Your company pays its sandbox provider directly. Model accounts and API keys are separate."
-        }
+        description="Your workspace pays Boat directly for cloud tasks. Model accounts and API keys are separate."
       >
         <ListRow
-          title={label}
+          title="boat.dev"
           meta={status}
           stackActions
           actions={
@@ -89,20 +73,15 @@ export function CloudConnection() {
               <>
                 <Button
                   type="button"
-                  variant={cn.connected || cn.managed ? "ghost" : "outline"}
+                  variant={cn.connected ? "ghost" : "outline"}
                   size="sm"
                   data-testid="compute-connect"
                   onClick={() => {
                     setEditing(true)
-                    setProvider(cn.provider)
                     connect.reset()
                   }}
                 >
-                  {cn.connected
-                    ? "Replace key"
-                    : cn.managed
-                      ? "Use your own account"
-                      : "Connect sandbox"}
+                  {cn.connected ? "Replace key" : "Connect Boat"}
                 </Button>
                 {cn.connected && (
                   <Button
@@ -123,15 +102,11 @@ export function CloudConnection() {
               {cn.connected && (
                 <details className="text-xs text-muted-foreground">
                   <summary className="cursor-pointer">Connection details</summary>
-                  <p className="mt-2 break-all">
-                    {label} account: {cn.account_id}
-                  </p>
-                  {cn.provider === "boat" && (
-                    <p className="mt-1">Runner snapshot: {cn.snapshot ?? "Plain sandbox"}</p>
-                  )}
+                  <p className="mt-2 break-all">boat.dev account: {cn.account_id}</p>
+                  <p className="mt-1">Runner snapshot: {cn.snapshot ?? "Plain sandbox"}</p>
                 </details>
               )}
-              {cn.connected && cn.can_manage && cn.provider === "boat" && (
+              {cn.connected && cn.can_manage && (
                 <details className="text-sm">
                   <summary className="cursor-pointer text-muted-foreground">Runner setup</summary>
                   <form
@@ -185,31 +160,8 @@ export function CloudConnection() {
                     if (value.trim() && !connect.isPending) connect.mutate()
                   }}
                 >
-                  {!cn.connected && (
-                    <fieldset className="space-y-2" disabled={connect.isPending}>
-                      <legend className="text-sm font-medium">Sandbox provider</legend>
-                      <div className="flex gap-2">
-                        {(["ortam", "boat"] as const).map((option) => (
-                          <Button
-                            key={option}
-                            type="button"
-                            variant={provider === option ? "default" : "outline"}
-                            data-testid={`compute-provider-${option}`}
-                            aria-pressed={provider === option}
-                            onClick={() => {
-                              setProvider(option)
-                              setValue("")
-                              connect.reset()
-                            }}
-                          >
-                            {option === "boat" ? "boat.dev" : "Ortam"}
-                          </Button>
-                        ))}
-                      </div>
-                    </fieldset>
-                  )}
                   <div className="space-y-2">
-                    <Label htmlFor="sandbox-api-key">{editingLabel} API key</Label>
+                    <Label htmlFor="sandbox-api-key">boat.dev API key</Label>
                     <Input
                       id="sandbox-api-key"
                       data-testid="compute-api-key"
@@ -223,17 +175,13 @@ export function CloudConnection() {
                     <p className="text-xs text-muted-foreground">
                       Create a key in your{" "}
                       <a
-                        href={
-                          provider === "boat"
-                            ? "https://boat.dev/dashboard"
-                            : "https://app.ortam.dev"
-                        }
+                        href="https://boat.dev/dashboard"
                         target="_blank"
                         rel="noreferrer"
                         data-testid="compute-get-key"
                         className="underline"
                       >
-                        {editingLabel} dashboard
+                        boat.dev dashboard
                       </a>
                       . We check access and store it encrypted.
                     </p>
@@ -280,8 +228,8 @@ export function CloudConnection() {
       <ConfirmDialog
         open={removing}
         onOpenChange={setRemoving}
-        title={`Disconnect ${label}?`}
-        description="Active cloud work stops. Queued tasks wait for a connection. Ortam agent sandboxes and their files are deleted during cleanup. Boat sandboxes are archived. Wait for cleanup before switching providers."
+        title="Disconnect boat.dev?"
+        description="Active cloud work stops. Queued tasks wait for a connection. Boat sandboxes are archived."
         confirmLabel="Disconnect"
         contentTestId="compute-disconnect-dialog"
         onConfirm={async () => {

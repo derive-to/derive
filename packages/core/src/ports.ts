@@ -3098,7 +3098,7 @@ export interface AgentRecord {
   /** The artifact the agent reads before every job (a Context's manifest). Null for a
    *  connected tool with no instructions of its own. */
   instructions_artifact_id: string | null
-  /** Where its jobs run: the owner's runner or MCP session, or a Derive (Ortam) sandbox. */
+  /** Where its jobs run: the owner's runner or MCP session, or a Derive sandbox. */
   machine: import("./agent-model").AgentMachine
   sandbox_id: string | null
   sandbox_state_json: string | null

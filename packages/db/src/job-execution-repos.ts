@@ -22,6 +22,22 @@ const summaryColumns = sql`t.id, t.job_id, t.org_id, t.ordinal, t.actor_id, t.bo
   t.execution_json, t.status, t.session_id, (t.checkpoint_enc IS NOT NULL) AS has_checkpoint,
   t.result_json, t.body_result_md, t.created_at, t.finished_at`
 
+const boatOrUnallocated = sql`(sandbox_state_json::jsonb ->> 'provider' = 'boat'
+  OR NOT (coalesce(sandbox_state_json, '{}')::jsonb ?| array['provider', 'api_url', 'identity']))`
+const own = sql`machine_json::jsonb -> 'own' ->> 'provider' = 'boat'`
+export const machineFilters = {
+  shared: sql`AND ${boatOrUnallocated}`,
+  owner: sql`AND NOT EXISTS (SELECT 1 FROM job_turn t WHERE t.job_id = job.id)`,
+  active: sql`AND CASE WHEN machine_json::jsonb ? 'own' THEN ${own}
+    ELSE EXISTS (SELECT 1 FROM agent a WHERE a.id = job.agent_id AND a.org_id = job.org_id AND ${boatOrUnallocated}) END`,
+  parked: sql`AND ${own}`,
+  queued: sql`AND ${boatOrUnallocated}
+    AND EXISTS (SELECT 1 FROM job_turn t WHERE t.job_id = j.id AND t.status IN ('queued','running'))
+    AND (j.machine_phase IS NULL OR j.machine_phase = 'released' OR (j.machine_phase = 'parked' AND ${own}))
+    AND NOT EXISTS (SELECT 1 FROM job_turn t WHERE t.job_id = j.id AND t.status IN ('queued', 'running')
+      AND (t.execution_json::jsonb -> 'sandbox' ->> 'provider') IS DISTINCT FROM 'boat')`,
+}
+
 const capacityAvailable = async (
   execute: (q: SQL) => Promise<unknown[]>,
   org: string,
@@ -31,10 +47,10 @@ const capacityAvailable = async (
   await execute(sql`SELECT pg_advisory_xact_lock(hashtextextended('derive-cloud-capacity', 0))`)
   const count = (
     await execute(sql`SELECT
-    (SELECT count(*) FROM job WHERE machine_phase IS NOT NULL AND machine_phase NOT IN ('released', 'parked')) +
-    (SELECT count(*) FROM agent WHERE sandbox_phase IN ('creating', 'provisioning', 'stopping', 'deleting')) AS total,
-    (SELECT count(*) FROM job WHERE org_id = ${org} AND machine_phase IS NOT NULL AND machine_phase NOT IN ('released', 'parked')) +
-    (SELECT count(*) FROM agent WHERE org_id = ${org} AND sandbox_phase IN ('creating', 'provisioning', 'stopping', 'deleting')) AS workspace`)
+    (SELECT count(*) FROM job WHERE machine_phase IS NOT NULL AND machine_phase NOT IN ('released', 'parked') ${machineFilters.active}) +
+    (SELECT count(*) FROM agent WHERE sandbox_phase IN ('creating', 'provisioning', 'stopping', 'deleting') ${machineFilters.shared}) AS total,
+    (SELECT count(*) FROM job WHERE org_id = ${org} AND machine_phase IS NOT NULL AND machine_phase NOT IN ('released', 'parked') ${machineFilters.active}) +
+    (SELECT count(*) FROM agent WHERE org_id = ${org} AND sandbox_phase IN ('creating', 'provisioning', 'stopping', 'deleting') ${machineFilters.shared}) AS workspace`)
   )[0] as { total: string; workspace: string }
   return Number(count.total) < globalLimit && Number(count.workspace) < workspaceLimit
 }
@@ -43,6 +59,12 @@ const capacityAvailable = async (
 export const jobExecutionRepos = (
   db: NodePgDatabase<typeof PG_SCHEMA>,
 ): JobExecutionStore<AgentRecord> => ({
+  async hasRetiredMachine(org, agent) {
+    const found = await db.execute(sql`SELECT 1 FROM job
+      WHERE org_id = ${org} AND agent_id = ${agent} AND machine_phase <> 'released'
+        AND machine_json::jsonb ? 'own' AND (${own}) IS NOT TRUE LIMIT 1`)
+    return found.rows.length > 0
+  },
   async receipt(org, source, key) {
     const r = await db.execute(sql`SELECT * FROM job_command
       WHERE org_id = ${org} AND source = ${source} AND command_key = ${key}`)

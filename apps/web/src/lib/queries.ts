@@ -574,6 +574,12 @@ export const customDomainsQuery = () =>
     queryFn: () => api.listWorkspaceDomains(),
   })
 
+export const agentRuntimeQuery = () =>
+  queryOptions({
+    queryKey: ["agents", "runtime", "boat"] as const,
+    queryFn: api.agentRuntime,
+  })
+
 // Registered agents (scoped tokens that can @mention-reply + publish). Invalidated
 // on create / delete.
 export const agentsQuery = () =>

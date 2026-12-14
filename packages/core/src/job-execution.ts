@@ -15,7 +15,7 @@ export interface JobExecution {
   environment_json: string
   skill: { artifact_id: string; version: number } | null
   sandbox: {
-    provider: "boat" | "ortam"
+    provider: "boat"
     connection_id: string | null
     account_id: string | null
     /** The agent's machine spec at admission (core AgentSandbox), as JSON. */
@@ -91,6 +91,7 @@ export type JobCommandIntent =
 
 /** Postgres owns transactions and receipts. Other stores do not advertise cloud turns. */
 export interface JobExecutionStore<Agent> {
+  hasRetiredMachine(orgId: string, agentId: string): Promise<boolean>
   receipt(orgId: string, source: string, key: string): Promise<JobCommandReceipt | null>
   command(input: JobCommand): Promise<{
     receipt: JobCommandReceipt

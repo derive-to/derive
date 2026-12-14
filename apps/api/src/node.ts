@@ -10,7 +10,6 @@ import { s3FromUrl } from "@derive/storage/s3"
 import { serve } from "@hono/node-server"
 import Database from "better-sqlite3"
 import { Pool } from "pg"
-import { WebSocketServer } from "ws"
 import { createApp } from "./app"
 import { type AuthDb, makeAuth, migrateAuth, OAUTH_ANON_CLIENT_TTL_MS } from "./auth-config"
 import { createInProcessBackplane } from "./bus"
@@ -27,7 +26,7 @@ import { nodeSandbox } from "./lib/code-sandbox-node"
 import { answerDeriveMention } from "./lib/comment-turn"
 import { sweepExpiredDrafts } from "./lib/drafts"
 import { buildAuthEmail, emailDeliverySender, logEmailSender, resendEmailSender } from "./lib/email"
-import { ortamRuntimeFromEnv } from "./lib/env"
+import { runtimeFromEnv } from "./lib/env"
 import { sharpShrinker } from "./lib/image-shrink-node"
 import { graphAware, graphPass } from "./lib/job-graph"
 import { machineDepsFrom, machinePass } from "./lib/job-machine"
@@ -43,7 +42,6 @@ import { modelSource, readLibrary } from "./lib/model-library"
 import { jobAnnouncer } from "./lib/notify-job"
 import { NODE_REPO_CAPS } from "./lib/repo-fetch"
 import { mountWeb } from "./lib/serve-web"
-import { nodeSessionTransport } from "./lib/session-transport-node"
 import { signupPolicy } from "./lib/signup-policy"
 import { originProxy } from "./lib/site"
 import { makeSlackIngestSender, makeSlackSender } from "./lib/slack-comments"
@@ -490,12 +488,11 @@ const importWorker = cfg.backgroundWorkers
 
 const gateway = modelGateway()
 
-const runtimeConfig = ortamRuntimeFromEnv(process.env)
+const runtimeConfig = runtimeFromEnv(process.env)
 const app = createApp({
   // An attended editor save answers once its version is stored; indexing and realtime follow.
   detachAfterResponse: true,
   runtime: runtimeConfig,
-  sessionTransport: nodeSessionTransport,
   meta,
   // Self-host: whatever the image was built from. Docker builds can pass it; a source run
   // reports "dev". Same contract as the edge — /healthz answers "what is running".
@@ -720,12 +717,10 @@ if (!cfg.sandboxOrigin && (cfg.crossSite || cfg.webOrigins.length)) {
 // operator shouldn't lose a running instance to a stray env var on upgrade.
 for (const w of configWarnings(process.env)) log.warn(w)
 
-const sessionSockets = new WebSocketServer({ noServer: true, maxPayload: 1_048_576 })
 const server = serve(
   {
     fetch: app.fetch,
     port: cfg.port,
-    websocket: { server: sessionSockets },
   },
   () => {
     log.info("derive api listening", {
@@ -747,7 +742,6 @@ const server = serve(
 const shutdown = makeShutdown({
   server: {
     close: (cb) => {
-      for (const socket of sessionSockets.clients) socket.terminate()
       server.close(() => cb())
     },
     closeIdleConnections:

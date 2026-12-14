@@ -1,6 +1,7 @@
 import { useState } from "react"
 import type { Agent, Job } from "@/api"
 import { SectionHeading } from "@/components/shared/section-title"
+import { computeLabel } from "./format"
 import { useMemberNames } from "./use-member-names"
 
 type Run = NonNullable<Job["result"]["runs"]>[number]
@@ -376,7 +377,7 @@ export function TaskReceipt({ job }: { job: Job }) {
       )}
       {(job.result.compute ?? []).map((c) => (
         <p key={c.turn} className="text-muted-foreground">
-          {c.provider === "boat" ? "boat.dev" : "Ortam"} · compute stopped ·{" "}
+          {computeLabel(c.provider)} · compute stopped ·{" "}
           {c.billable_seconds === null
             ? "Unknown billable time"
             : `${number(c.billable_seconds)} billable seconds`}{" "}

@@ -1920,7 +1920,6 @@
               "provider": {
                 "type": "string",
                 "enum": [
-                  "ortam",
                   "boat"
                 ]
               },
@@ -2436,11 +2435,7 @@
                       "type": "string"
                     },
                     "provider": {
-                      "type": "string",
-                      "enum": [
-                        "ortam",
-                        "boat"
-                      ]
+                      "type": "string"
                     },
                     "sandbox_id": {
                       "type": "string"
@@ -2989,11 +2984,7 @@
                           "type": "object",
                           "properties": {
                             "provider": {
-                              "type": "string",
-                              "enum": [
-                                "boat",
-                                "ortam"
-                              ]
+                              "type": "string"
                             },
                             "connection_id": {
                               "type": "string",
@@ -3113,7 +3104,6 @@
             "enum": [
               "ready",
               "not_checked",
-              "connecting",
               "needs_attention"
             ]
           },
@@ -4438,8 +4428,7 @@
           "provider": {
             "type": "string",
             "enum": [
-              "boat",
-              "ortam"
+              "boat"
             ]
           },
           "connected": {
@@ -4455,10 +4444,6 @@
           "snapshot": {
             "type": "string",
             "nullable": true
-          },
-          "managed": {
-            "type": "boolean",
-            "description": "Cloud work runs on the deployment's own machines when nothing is connected."
           }
         },
         "required": [
@@ -4467,8 +4452,7 @@
           "connected",
           "account_id",
           "can_manage",
-          "snapshot",
-          "managed"
+          "snapshot"
         ]
       },
       "ContextInfo": {
@@ -7159,9 +7143,7 @@
                       "type": "string",
                       "nullable": true,
                       "enum": [
-                        "ortam",
-                        "boat",
-                        null
+                        "boat"
                       ]
                     }
                   },
@@ -8023,83 +8005,32 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "host": {
-                          "type": "string"
-                        },
-                        "port": {
-                          "type": "number"
-                        },
-                        "user": {
-                          "type": "string"
-                        },
-                        "host_key": {
-                          "type": "string",
-                          "nullable": true,
-                          "description": "Pin this in known_hosts."
-                        },
-                        "tmux_session": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "host",
-                        "port",
-                        "user",
-                        "host_key",
-                        "tmux_session"
-                      ]
+                  "type": "object",
+                  "properties": {
+                    "host": {
+                      "type": "string"
                     },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "transport": {
-                          "type": "string",
-                          "enum": [
-                            "websocket"
-                          ]
-                        },
-                        "user": {
-                          "type": "string",
-                          "enum": [
-                            "ortam"
-                          ]
-                        },
-                        "host_key": {
-                          "type": "string"
-                        },
-                        "certificate": {
-                          "type": "string"
-                        },
-                        "certificate_expires_at": {
-                          "type": "string",
-                          "format": "date-time"
-                        },
-                        "tunnel_path": {
-                          "type": "string"
-                        },
-                        "claim": {
-                          "type": "string",
-                          "format": "date-time"
-                        },
-                        "tmux_session": {
-                          "type": "string"
-                        }
-                      },
-                      "required": [
-                        "transport",
-                        "user",
-                        "host_key",
-                        "certificate",
-                        "certificate_expires_at",
-                        "tunnel_path",
-                        "claim",
-                        "tmux_session"
-                      ]
+                    "port": {
+                      "type": "number"
+                    },
+                    "user": {
+                      "type": "string"
+                    },
+                    "host_key": {
+                      "type": "string",
+                      "nullable": true,
+                      "description": "Pin this in known_hosts."
+                    },
+                    "tmux_session": {
+                      "type": "string"
                     }
+                  },
+                  "required": [
+                    "host",
+                    "port",
+                    "user",
+                    "host_key",
+                    "tmux_session"
                   ]
                 }
               }
@@ -8202,7 +8133,56 @@
         "tags": [
           "Accounts"
         ],
-        "summary": "Add a model account by pasting a key or a login. Shared accounts need an owner.",
+        "summary": "Add a model account or replace its credentials in place.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "account_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "claude",
+                      "codex"
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "oauth",
+                      "api_key",
+                      "login"
+                    ]
+                  },
+                  "secret": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 20000
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxLength": 80
+                  },
+                  "shared": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                },
+                "required": [
+                  "provider",
+                  "kind",
+                  "secret"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "201": {
             "description": "The account.",
@@ -11428,14 +11408,13 @@
                   "provider": {
                     "type": "string",
                     "enum": [
-                      "boat",
-                      "ortam"
-                    ],
-                    "default": "ortam"
+                      "boat"
+                    ]
                   }
                 },
                 "required": [
-                  "api_key"
+                  "api_key",
+                  "provider"
                 ]
               }
             }

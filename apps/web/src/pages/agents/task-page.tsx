@@ -8,13 +8,13 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/ctx"
-import { agentQuery, jobQuery } from "@/lib/queries"
+import { agentQuery, agentRuntimeQuery, jobQuery } from "@/lib/queries"
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { useDocumentTitle } from "@/lib/use-document-title"
 import { useJobEvents } from "@/lib/use-job-events"
 import { useTaskDraft } from "@/lib/use-task-draft"
 import { useCanSteer } from "./agent-jobs"
-import { firstLine } from "./format"
+import { firstLine, unavailableMachine } from "./format"
 import { NewTaskDialog } from "./new-task-dialog"
 import { Segmented } from "./rows"
 import { TaskConversation } from "./task-conversation"
@@ -46,6 +46,10 @@ export function TaskPage({ id }: { id: string }) {
   useJobEvents()
   const job = useQuery({ ...jobQuery(id), refetchInterval: 5_000 })
   const agent = useQuery({ ...agentQuery(job.data?.agent_id ?? ""), enabled: !!job.data })
+  const cloud = agent.data?.machine === "derive"
+  const runtime = useQuery({ ...agentRuntimeQuery(), enabled: cloud })
+  const missing = unavailableMachine(agent.data)
+  const unavailable = missing || (cloud && !runtime.data?.enabled)
   const names = useMemberNames()
   const canSteer = useCanSteer(job.data, me?.id)
   const draft = useTaskDraft(id, me?.id)
@@ -161,7 +165,7 @@ export function TaskPage({ id }: { id: string }) {
           <span>/</span>
           <span className="shrink-0 font-mono">{task.id.slice(-6)}</span>
         </nav>
-        {agent.data?.can_ask && <NewTaskDialog agent={agent.data} />}
+        {!missing && agent.data?.can_ask && <NewTaskDialog agent={agent.data} />}
       </div>
       <header className="flex shrink-0 flex-col gap-3 border-b border-border px-5 py-5 sm:px-8">
         <h1
@@ -197,7 +201,7 @@ export function TaskPage({ id }: { id: string }) {
             }}
           >
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-7 sm:px-8">
-              {task.task.session && task.asked_by === me?.id && active && (
+              {!missing && task.task.session && task.asked_by === me?.id && active && (
                 <SessionAttach jobId={task.id} />
               )}
               <TaskConversation
@@ -238,11 +242,37 @@ export function TaskPage({ id }: { id: string }) {
             data-testid="task-composer-dock"
           >
             <div className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-5 py-3 sm:px-8">
+              {missing ? (
+                <p className="text-sm text-warning">
+                  This agent’s cloud machine is unavailable.{" "}
+                  <Link
+                    to="/agents/new"
+                    data-testid="task-machine-unavailable"
+                    className="underline"
+                  >
+                    Create a new agent
+                  </Link>{" "}
+                  to run tasks.
+                </p>
+              ) : (
+                canSteer &&
+                unavailable &&
+                !runtime.isPending && (
+                  <Link
+                    to="/settings/$section"
+                    params={{ section: "sources" }}
+                    data-testid="task-connect-compute"
+                    className="text-sm text-warning underline"
+                  >
+                    Check the boat.dev connection to run this task.
+                  </Link>
+                )
+              )}
               {canSteer && task.status !== "cancelled" && continueAllowed && (
                 <form
                   onSubmit={(event) => {
                     event.preventDefault()
-                    if (text.trim() && !send.isPending) send.mutate()
+                    if (!unavailable && text.trim() && !send.isPending) send.mutate()
                   }}
                   className="flex flex-col gap-3 rounded-lg border border-input p-3 focus-within:ring-2 focus-within:ring-ring/20"
                 >
@@ -263,7 +293,7 @@ export function TaskPage({ id }: { id: string }) {
                         !event.nativeEvent.isComposing
                       ) {
                         event.preventDefault()
-                        if (text.trim() && !send.isPending) send.mutate()
+                        if (!unavailable && text.trim() && !send.isPending) send.mutate()
                       }
                     }}
                   />
@@ -272,7 +302,7 @@ export function TaskPage({ id }: { id: string }) {
                       size="sm"
                       type="submit"
                       data-testid="task-send"
-                      disabled={!text.trim()}
+                      disabled={unavailable || !text.trim()}
                       loading={send.isPending}
                     >
                       {draft.action
@@ -325,6 +355,7 @@ export function TaskPage({ id }: { id: string }) {
                     {(task.status === "failed" || task.status === "lost") && continueAllowed && (
                       <Button
                         data-testid="task-retry-turn"
+                        disabled={unavailable}
                         loading={retry.isPending}
                         onClick={() => retry.mutate()}
                       >
@@ -335,6 +366,7 @@ export function TaskPage({ id }: { id: string }) {
                       variant="ghost"
                       size="xs"
                       data-testid="task-run-again"
+                      disabled={unavailable}
                       loading={repeat.isPending}
                       onClick={() => repeat.mutate()}
                     >

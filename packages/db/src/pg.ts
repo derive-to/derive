@@ -187,7 +187,7 @@ import {
   dynamicStateKey,
   dynamicStatePrefix,
 } from "./dynamic-storage"
-import { jobExecutionRepos } from "./job-execution-repos"
+import { jobExecutionRepos, machineFilters } from "./job-execution-repos"
 import type { Exhaustive, Shapes } from "./parity"
 import {
   activitySeen,
@@ -594,6 +594,7 @@ export class PgMetaStore implements MetaStore {
   readonly dashboards: ReturnType<typeof nodePostgres>
   private readonly agentModel = agentModelRepos(
     async (statement) => (await this.db.execute(statement)).rows,
+    machineFilters,
   )
   listAgentArtifactPins = this.agentModel.listAgentArtifactPins
   setAgentArtifactPin = this.agentModel.setAgentArtifactPin

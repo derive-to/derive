@@ -10,9 +10,9 @@ This page covers making an agent, running it, giving it work, and following that
 The quickest start is **Agents → New agent** in Derive.
 
 1. Describe its work. Derive suggests a name you can edit.
-2. Use the connected model account. If several accounts are ready, choose one.
-3. Choose **When I ask** or **Every day**.
-4. Select **Let’s go**. Derive saves the skill and can run the first task.
+2. Choose **Your machine** to run on your own computer, including a [self-hosted Ortam computer](#run-an-owner-agent-on-ortam). Choose Boat if your workspace has connected it.
+3. Pick a model account or use the login on your machine. Choose when to run.
+4. For **Your machine**, select **Create agent**. Save the runner command now. Derive shows its key once. Start the runner on the computer where you want tasks to run.
 
 Use **Write the skill with AI** to draft the instructions. Edit the skill anytime.
 The skill describes the work. Connections and secrets control its access.
@@ -65,15 +65,12 @@ account stored in Derive.
 
 ## Connect company compute
 
-New cloud agents use managed Ortam when it is enabled on the deployment; no separate
-compute account is needed. Codex plan connections use the same compute as the workspace.
+A workspace owner can choose **Connect Boat** in **Settings → Connections**.
+Derive verifies and encrypts the boat.dev API key. Tasks never receive it.
+Boat bills the connected account. Disconnecting stops work and archives its sandboxes.
 
-To use your own compute, a workspace manager connects an Ortam or boat.dev account under
-**Settings → Connections**. Ortam is the default choice. Connect it once for everyone in that
-workspace, and pay that provider directly. Existing connections keep their selected provider.
-
-The compute key stays in the controller. It does not become an agent secret or tool.
-Model accounts remain separate. Choose the model account on the agent.
+You can add a model account in **Settings → Accounts** without connecting Boat.
+Reconnect it there to keep existing agent assignments.
 
 The first sandbox can take a few minutes. Tasks show **Getting ready** during setup.
 The first task uses the running sandbox directly, without an extra stop and resume.
@@ -197,10 +194,9 @@ by the creator.
 ### Run an owner agent on Ortam
 
 Give one agent its own persistent computer. Use this setup with the self-hosted
-[Ortam CLI](https://ortam.dev/). The Ortam connection under **Settings → Connections**
-uses the older hosted API.
+[Ortam CLI](https://ortam.dev/). Derive treats it like any other owner runner.
 
-Choose **your own machine** (`owner`) in Derive and connect a model account.
+Choose **Your machine** (`owner`) in Derive and connect a model account.
 Save just the agent key in a private file outside the repository. From a
 [Derive checkout](https://github.com/derive-to/derive), with your Ortam CLI configured,
 use a new computer name:
@@ -419,25 +415,3 @@ Each workspace has one switch for agent work, **Agents can write**, which a work
 finds under Settings, Machines. Turn it off and agents stop writing: no job is claimed,
 dispatched, or started by a schedule, and their jobs wait until it is back on. Pausing a
 single agent on its Settings tab does the same for that agent.
-
-
-### Choose Boat or Ortam
-
-Open Settings → Connections → Connect sandbox. Select **boat.dev** or **Ortam** and paste your
-company's API key. Derive verifies access and stores the key encrypted. Tasks do not receive it.
-Each workspace uses its own connection.
-
-Disconnect before switching providers. Wait for all old agent sandboxes to finish cleanup.
-Ortam cleanup deletes those sandboxes and their files; Boat cleanup archives them.
-The disconnect dialog explains this before you confirm.
-
-The Ortam adapter sends the API key with every request and keeps Derive's files under
-`/home/ortam` on the sandbox's saved disk, where it installs the pinned Derive CLI.
-Ortam has no stop timer of its own, so Derive installs one inside the machine: it powers
-itself off shortly after the task's deadline even if Derive never stops it, and fifteen
-minutes after any start Derive did not make. Ortam's largest machine is Standard.
-It does not copy the old sandbox's files to another provider. Each task shows its share of
-the sandbox's Ortam compute charge, next to its model usage.
-
-Codex device sign-in currently runs through Boat. A saved model API key or imported plan login
-can run on either provider. No new server secret or database migration is required.

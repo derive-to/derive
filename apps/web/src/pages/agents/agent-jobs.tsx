@@ -15,10 +15,17 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useAuth } from "@/ctx"
-import { accountsQuery, agentJobsQuery, agentQuery, jobQuery } from "@/lib/queries"
+import {
+  accountsQuery,
+  agentJobsQuery,
+  agentQuery,
+  agentRuntimeQuery,
+  jobQuery,
+} from "@/lib/queries"
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { useJobEvents } from "@/lib/use-job-events"
 import { cn } from "@/lib/utils"
+import { accountUsable } from "../settings/accounts-section"
 import { AgentTaskList } from "./agent-task-list"
 import {
   askedLine,
@@ -29,6 +36,7 @@ import {
   machineName,
   machineOf,
   took,
+  unavailableMachine,
   when,
 } from "./format"
 import { Meta, RowLine, Time } from "./rows"
@@ -119,7 +127,10 @@ export function AgentJobs({
           <QuestionBlock
             key={job.id}
             job={job}
-            canSteer={!!(agent.can_manage || (job.asked_by === meId && agent.can_ask))}
+            canSteer={
+              !unavailableMachine(agent) &&
+              !!(agent.can_manage || (job.asked_by === meId && agent.can_ask))
+            }
           />
         ))}
       {jobs.isError ? (
@@ -381,7 +392,7 @@ export function useNoAccount(agent: AgentDetail, meId: string): boolean {
   const accounts = useQuery({ ...accountsQuery(), enabled: mine })
   if (!mine || !accounts.data) return false
   return !accounts.data.some(
-    (a) => a.provider === (agent.provider === "codex" ? "codex" : "claude") && (a.mine || a.shared),
+    (a) => a.provider === (agent.provider === "codex" ? "codex" : "claude") && accountUsable(a),
   )
 }
 
@@ -409,6 +420,10 @@ export function JobRow({
   const retry = useApiMutation({ mutationFn: () => api.retryJob(job.id), invalidate })
   const repeatKey = useRef(crypto.randomUUID())
   const [repeated, setRepeated] = useState(false)
+  const runtime = useQuery({
+    ...agentRuntimeQuery(),
+    enabled: open && canAsk && agent.machine === "derive",
+  })
   const repeat = useApiMutation({
     errorToast: false,
     mutationFn: () =>
@@ -526,7 +541,11 @@ export function JobRow({
                     size="sm"
                     data-testid={`job-repeat-${job.id}`}
                     loading={repeat.isPending}
-                    disabled={repeat.isPending || repeated}
+                    disabled={
+                      repeat.isPending ||
+                      repeated ||
+                      (agent.machine === "derive" && !runtime.data?.enabled)
+                    }
                     onClick={() => repeat.mutate()}
                   >
                     {repeated ? "Task started" : "Run again"}

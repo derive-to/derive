@@ -21,7 +21,6 @@ import { purgeUserDataAndSyncSeats } from "../src/lib/account"
 import type { ModelTurn } from "../src/lib/agent-loop"
 import { signCapabilityToken } from "../src/lib/capability-token"
 import { decryptSecret, encryptSecret } from "../src/lib/crypto"
-import { workspaceIdsFromEnv } from "../src/lib/env"
 import { advanceGraph, graphAware, graphPass } from "../src/lib/job-graph"
 import {
   advanceMachineJob,
@@ -2314,6 +2313,108 @@ describe("jobs: the monthly model budget", () => {
 })
 
 describe("jobs: which account a job runs with", () => {
+  it("saves and reconnects a private Codex login for an owner runner without compute", async () => {
+    const runtimeFetch = vi.fn<typeof fetch>()
+    const { app, meta } = await setup("jobs-codex-login", { runtimeFetch })
+    const save = (who: string, input: Record<string, unknown>) =>
+      app.request("/v1/accounts", jsonAs(as(who), { provider: "codex", kind: "login", ...input }))
+    const login = (value: string) => JSON.stringify({ tokens: { access_token: value } })
+    const secret = login("test-codex-login-value")
+    expect((await save(owner.email, { secret: "not a login file" })).status).toBe(400)
+    expect((await save(owner.email, { secret: JSON.stringify({ tokens: {} }) })).status).toBe(400)
+    const created = await save(owner.email, { secret, name: "Work" })
+    expect(created.status).toBe(201)
+    const account = (await created.json()) as { id: string }
+    expect(account).toMatchObject({
+      provider: "codex",
+      kind: "login",
+      status: "not_checked",
+      mine: true,
+      shared: false,
+      name: "Work",
+    })
+    expect(JSON.stringify(account)).not.toContain("test-codex-login-value")
+    const stored = await meta.getAccount(account.id)
+    expect(stored?.user_id).toBe(owner.id)
+    expect(stored?.secret_enc).not.toContain("test-codex-login-value")
+    expect(decryptSecret(stored?.secret_enc ?? "", "test-encryption-key")).toBe(secret)
+    const agent = await createAgent(app, { provider: "codex", account_id: account.id })
+    await meta.updateAccount(account.id, "default", { status: "needs_attention" })
+    const replacement = { account_id: account.id, secret: login("test-codex-reconnected") }
+    expect((await save(ed.email, replacement)).status).toBe(404)
+    expect(
+      (
+        await save(owner.email, {
+          account_id: account.id,
+          provider: "claude",
+          kind: "api_key",
+          secret: "different-provider",
+        })
+      ).status,
+    ).toBe(400)
+    expect((await meta.getAccount(account.id))?.secret_enc).toBe(stored?.secret_enc)
+    const reconnected = await save(owner.email, replacement)
+    expect(reconnected.status).toBe(201)
+    expect(await reconnected.json()).toMatchObject({ ...account, status: "not_checked" })
+    const list = async (who: string) =>
+      (await app.request("/v1/accounts", { headers: as(who) })).json()
+    expect(await list(owner.email)).toEqual({ accounts: [account] })
+    expect(await list(ed.email)).toEqual({ accounts: [] })
+    expect((await ask(app, owner.email, agent.id, "run")).status).toBe(201)
+    const [job] = await pull(app, agent)
+    if (!job) throw new Error("no job pulled")
+    const resolved = await app.request(
+      `/v1/jobs/${job.id}/account?claim=${encodeURIComponent(job.started_at)}`,
+      { headers: bearer(agent.token) },
+    )
+    expect(await resolved.json()).toMatchObject({
+      source: "agent",
+      credential: { kind: "login", value: replacement.secret },
+    })
+    expect(runtimeFetch).not.toHaveBeenCalled()
+  })
+
+  it("does not replace a private credential after the account becomes shared during reconnect", async () => {
+    const { app, meta } = await setup("jobs-account-share-race")
+    const original = { provider: "codex", kind: "api_key", secret: "original-test-value" }
+    const created = await app.request("/v1/accounts", jsonAs(as(owner.email), original))
+    expect(created.status).toBe(201)
+    const { id } = (await created.json()) as { id: string }
+    const before = await meta.getAccount(id)
+    const shareBeforeWrite = async (...args: Parameters<typeof meta.updateAccount>) => {
+      const shared = await app.request(
+        `/v1/accounts/${id}`,
+        jsonAs(as(owner.email), { shared: true }, "PATCH"),
+      )
+      expect(shared.status).toBe(200)
+      return meta.updateAccount(...args)
+    }
+    const reconnect = await setup("jobs-account-reconnect-race", {
+      meta: new Proxy(meta, {
+        get: (target, key, receiver) =>
+          key === "updateAccount" ? shareBeforeWrite : Reflect.get(target, key, receiver),
+      }),
+    })
+    const response = await reconnect.app.request(
+      "/v1/accounts",
+      jsonAs(as(owner.email), { ...original, account_id: id, secret: "private-replacement" }),
+    )
+    expect(response.status).toBe(409)
+    const stale = await app.request(
+      "/v1/accounts",
+      jsonAs(as(owner.email), {
+        ...original,
+        account_id: id,
+        shared: false,
+        secret: "private-replacement",
+      }),
+    )
+    expect(stale.status).toBe(409)
+    const after = await meta.getAccount(id)
+    expect(after?.user_id).not.toBe(owner.id)
+    expect(after?.secret_enc).toBe(before?.secret_enc)
+  })
+
   it("an owner-machine job never runs on a teammate's key; shared, then assigned accounts cover it", async () => {
     const { app } = await setup("jobs-accounts")
     const a = await createAgent(app)
@@ -3539,9 +3640,16 @@ describe("jobs: graphs (a workflow on an agent's instructions page)", () => {
 
 // Derive machines need the Postgres execution store; `pnpm test:pg` runs these.
 describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on boat.dev", () => {
+  const workspaceKey = "workspace-compute-key"
   /** boat.dev as the BoatClient sees it: sandboxes that come up, stop, resume, and run the
    *  launched runner as a detached command whose state the test drives. */
   const fakeBoat = () => {
+    const creates: Array<{ body: Record<string, unknown>; key: string }> = []
+    const created = new Map<string, { id: string; fingerprint: string }>()
+    const createOutcome = { status: 200, holdNext: undefined as Promise<void> | undefined }
+    const provisioning = { ready: true }
+    const sshGrants: string[] = []
+    const requests: string[] = []
     const boxes = new Map<
       string,
       { state: string; stopped: boolean; archiveAt: number; env?: Record<string, string> }
@@ -3551,16 +3659,27 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
     const operation = (command: string) => /operations\/([a-f0-9]{64})/.exec(command)?.[1] ?? ""
     const calls: string[] = []
     // Starts boat.dev refuses next, as a plan's start limit does.
-    const limited = { starts: 0, refusals: 0, refuse: false, lostReplies: 0 }
+    const limited = { starts: 0, refusals: 0, refuse: false, lostReplies: 0, lostLaunchReplies: 0 }
     let next = 0
     const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input))
+      requests.push(url.href)
+      expect(url.origin).toBe("https://boat.dev")
+      const headers = new Headers(init?.headers)
+      expect(headers.get("Authorization")).toBe(`Bearer ${workspaceKey}`)
       const path = url.pathname.replace("/api/v1", "")
       const method = init?.method ?? "GET"
       const body = init?.body ? JSON.parse(String(init.body)) : {}
       const json = (b: unknown) => new Response(JSON.stringify(b), { status: 200 })
       if (path === "/me") return json({ user: { id: "boat-user" } })
       if (path === "/sandboxes" && method === "POST") {
+        const key = headers.get("Idempotency-Key")
+        if (!key) throw new Error("Missing Boat create key")
+        creates.push({ body, key })
+        const { status, holdNext } = createOutcome
+        createOutcome.holdNext = undefined
+        await holdNext
+        if (status !== 200) return new Response(null, { status })
         if (limited.refusals > 0) {
           limited.refusals--
           return new Response(null, { status: 422 })
@@ -3577,7 +3696,14 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
             { status: 429, headers: { "retry-after": "1" } },
           )
         }
+        const previous = created.get(key)
+        const fingerprint = JSON.stringify(body)
+        if (previous) {
+          if (previous.fingerprint !== fingerprint) return new Response(null, { status: 409 })
+          return json({ sandbox: { id: previous.id, state: "provisioned" } })
+        }
         const id = `bx_${++next}`
+        created.set(key, { id, fingerprint })
         boxes.set(id, {
           state: "idle",
           stopped: false,
@@ -3597,7 +3723,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
         id,
         state: box.stopped ? "archived" : box.state,
         setupStatus: "done",
-        hydrated: true,
+        hydrated: provisioning.ready,
         archiveAfter: new Date(box.archiveAt).toISOString(),
         ...(box.stopped ? { stop: { id: `stop-${id}`, status: "completed" } } : {}),
       })
@@ -3621,6 +3747,11 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
       if (action === "commands") {
         if (body.detached) {
           launches.set(operation(body.command), { box: id, state: "running" })
+          calls.push(`launch ${id}`)
+          if (limited.lostLaunchReplies > 0) {
+            limited.lostLaunchReplies--
+            throw new Error("launch response lost")
+          }
           return json({ processId: 1, success: true })
         }
         return json({
@@ -3633,6 +3764,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
       if (action === "usage")
         return json({ sandboxId: id, seconds: 30, dollars: 0.0006, running: false })
       if (action === "sshkey") {
+        sshGrants.push(body.key)
         calls.push(`sshkey ${id} ${body.key.split(" ")[0]}`)
         return json({
           success: true,
@@ -3648,7 +3780,19 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
       const last = [...launches.values()].filter((l) => l.box === id).at(-1)
       if (last) last.state = "exited"
     }
-    return { fetcher, boxes, calls, exit, limited }
+    return {
+      fetcher,
+      boxes,
+      calls,
+      exit,
+      limited,
+      creates,
+      createOutcome,
+      provisioning,
+      sshGrants,
+      launches,
+      requests,
+    }
   }
 
   const SESSION_UUID = "0b6f2a1e-3c4d-4e5f-8a9b-0c1d2e3f4a5b"
@@ -3656,15 +3800,20 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
   writeFileSync(harness, "#!/bin/sh\nprintf 'codex-cli 0.162.1\\n'\n")
   chmodSync(harness, 0o755)
 
-  const cloudSetup = async (name: string, limits = { global: 100, workspace: 20 }) => {
+  const cloudSetup = async (
+    name: string,
+    options: {
+      limits?: { global: number; workspace: number }
+      reserveOnly?: boolean
+    } = {},
+  ) => {
     const boat = fakeBoat()
     const runtime = {
-      provider: "boat" as const,
-      apiUrl: "https://boat.dev/api/v1",
       runnerPath: "/opt/derive/bin/derive.js",
-      limits,
+      limits: options.limits ?? { global: 100, workspace: 20 },
     }
     const made = await setup(name, {
+      detachAfterResponse: options.reserveOnly,
       runtime,
       runtimeFetch: boat.fetcher,
       baseUrl: "http://derive.test",
@@ -3674,7 +3823,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
       (
         await app.request(
           "/v1/runtime/connection",
-          jsonAs(as(owner.email), { api_key: "x".repeat(16), provider: "boat" }, "PUT"),
+          jsonAs(as(owner.email), { api_key: workspaceKey, provider: "boat" }, "PUT"),
         )
       ).status,
     ).toBe(200)
@@ -3796,7 +3945,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
       boat.exit(sandboxId)
       return out
     }
-    return { ...made, boat, pass, until, runTurn }
+    return { ...made, boat, deps, pass, until, runTurn }
   }
 
   it("an agent lends its creator's account and secrets to the people it names, and only its creator changes it", async () => {
@@ -3906,6 +4055,20 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
     await until(b.id, "released")
     const usage = JSON.parse((await meta.getJob(a.id))?.result_json ?? "{}").compute
     expect(usage).toHaveLength(2)
+    const switched = await app.request(
+      `/v1/agents/${agent.id}`,
+      jsonAs(as(owner.email), { machine: "owner" }, "PATCH"),
+    )
+    expect(switched.status).toBe(200)
+    const completed = await meta.getJob(a.id)
+    const transcript = await meta.listJobMessages(a.id)
+    const follow = await app.request(
+      `/v1/jobs/${a.id}/messages`,
+      jsonAs(as(ed.email), { body_md: "Continue" }),
+    )
+    expect(follow.status).toBe(409)
+    expect(await meta.getJob(a.id)).toEqual(completed)
+    expect(await meta.listJobMessages(a.id)).toEqual(transcript)
   })
 
   it("an interactive session runs the native harness, parks when idle, and only its starter attaches", async () => {
@@ -4332,29 +4495,99 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
     })
   })
 
-  it("a managed allowlist of * gives every workspace Derive machines on the deployment's key", async () => {
-    const runtime = {
-      provider: "ortam" as const,
-      apiUrl: "https://api.ortam.dev/v1",
-      runnerPath: "/opt/derive/bin/derive.js",
-      limits: { global: 100, workspace: 20 },
-      managed: { apiKey: "x".repeat(20), workspaceIds: workspaceIdsFromEnv("*") },
-    }
-    const { app } = await setup("jobs-machine-managed-all", { runtime })
-    // Settings says so: Derive cloud is included, nothing connected.
+  it("requires a workspace Boat connection before running cloud agents", async () => {
+    const runtimeFetch = vi.fn<typeof fetch>()
+    const { app } = await setup("jobs-machine-unconnected", {
+      runtime: { runnerPath: "/opt/derive/bin/derive.js", limits: { global: 100, workspace: 20 } },
+      runtimeFetch,
+    })
     const compute = await app.request("/v1/runtime/connection", { headers: as(owner.email) })
-    expect(await compute.json()).toMatchObject({ connected: false, managed: true })
+    expect(await compute.json()).toMatchObject({
+      available: true,
+      connected: false,
+      account_id: null,
+    })
+    const status = await app.request("/v1/agents/runtime", { headers: as(owner.email) })
+    expect(await status.json()).toMatchObject({ enabled: false, provider: null })
     const made = await app.request(
       "/v1/agents",
       jsonAs(as(owner.email), { name: "Anywhere", machine: "derive", provider: "codex" }),
     )
-    expect(made.status).toBe(201)
+    expect(made.status).toBe(400)
+    for (const provider of [undefined, "other"]) {
+      const connected = await app.request(
+        "/v1/runtime/connection",
+        jsonAs(as(owner.email), { api_key: workspaceKey, provider }, "PUT"),
+      )
+      expect(connected.status).toBe(400)
+    }
+    expect(runtimeFetch).not.toHaveBeenCalled()
+  })
+
+  it("refuses a cloud job after disconnect and keeps the refusal when the request is retried", async () => {
+    const { app, boat } = await cloudSetup("jobs-machine-disconnected")
+    const agent = await createAgent(app, { machine: "derive", provider: "codex" })
+    const disconnected = await app.request("/v1/runtime/connection", {
+      method: "DELETE",
+      headers: as(owner.email),
+    })
+    expect(disconnected.status).toBe(200)
+    boat.requests.length = 0
+    const submit = () => ask(app, ed.email, agent.id, "Run this once", { dedupe_key: "once" })
+    const rejected = await submit()
+    expect(rejected.status).toBe(409)
+    expect(boat.requests).toEqual([])
+    const restored = await app.request(
+      "/v1/runtime/connection",
+      jsonAs(as(owner.email), { provider: "boat", api_key: workspaceKey }, "PUT"),
+    )
+    expect(restored.status).toBe(200)
+    const retried = await submit()
+    expect(retried.status).toBe(409)
+    expect(await retried.json()).toEqual(await rejected.json())
+    expect(boat.creates).toEqual([])
+  })
+
+  it("has no device sign-in endpoints and never launches compute for a Codex account", async () => {
+    const { app, boat } = await cloudSetup("jobs-machine-account")
+    const status = await app.request("/v1/agents/runtime", { headers: as(owner.email) })
+    expect(await status.json()).toMatchObject({ enabled: true, provider: "boat" })
+    boat.requests.length = 0
+    const saved = await app.request(
+      "/v1/accounts",
+      jsonAs(as(owner.email), {
+        provider: "codex",
+        kind: "login",
+        secret: JSON.stringify({ tokens: { access_token: "test-codex-local" } }),
+      }),
+    )
+    expect(saved.status).toBe(201)
+    const { id } = (await saved.json()) as { id: string }
+    for (const [method, suffix] of [
+      ["GET", "login-options"],
+      ["POST", "login"],
+      ["GET", `${id}/login`],
+      ["DELETE", `${id}/login`],
+      ["GET", `${id}/login-callback`],
+      ["POST", `${id}/login-callback`],
+    ] as const) {
+      const response = await app.request(
+        `/v1/accounts/${suffix}`,
+        method === "POST" ? jsonAs(as(owner.email), {}) : { method, headers: as(owner.email) },
+      )
+      expect(response.status, `${method} ${suffix}`).toBe(404)
+    }
+    const deleted = await app.request(`/v1/accounts/${id}`, {
+      method: "DELETE",
+      headers: as(owner.email),
+    })
+    expect(deleted.status).toBe(204)
+    expect(boat.requests).toEqual([])
   })
 
   it("the workspace machine limit holds the next task until a machine frees", async () => {
     const { app, meta, pass, runTurn, boat } = await cloudSetup("jobs-machine-limit", {
-      global: 100,
-      workspace: 1,
+      limits: { global: 100, workspace: 1 },
     })
     const agent = await createAgent(app, {
       machine: "derive",
@@ -4373,219 +4606,21 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: Derive machines on bo
     expect((await meta.getJob(b.id))?.machine_phase).toBe("running")
     expect(boat.calls.filter((c) => c.startsWith("create"))).toHaveLength(2)
   })
-})
 
-describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machines", () => {
-  const cloudSetup = async (
+  const machineFixture = async (
     name: string,
     options: {
       session?: boolean
-      sessionTransport?: AppDeps["sessionTransport"]
-      snapshot?: string
       reserveOnly?: boolean
       fresh?: boolean
     } = {},
   ) => {
-    const processes = new Map<string, { body: string; id: string }>()
-    const launches: Array<{ body: Record<string, unknown>; key: string }> = []
-    const responseLoss = { next: false }
-    const creates: Array<{ body: Record<string, unknown>; key: string }> = []
-    // Setup is the sandbox's first command, sent once its create is known.
-    const setups: Array<{ body: { argv: string[] }; key: string }> = []
-    const created = new Map<string, string>()
-    const keyed = new Map<string, string>()
-    const createOutcome = {
-      loseNext: false,
-      status: 200,
-      holdNext: undefined as Promise<void> | undefined,
-    }
-    // How the runner's command ended once it is over, and the tail each read asked for.
-    const processOutcome = {
-      finished: undefined as
-        | { state: string; exit_code?: number; stdout: string; stderr: string }
-        | undefined,
-    }
-    const processReads: Array<string | null> = []
-    let deleted = false
-    // Once set, the provider answers every call about the sandbox with 404, as Ortam did for
-    // every existing sandbox on 2026-10-17.
-    // `deleted` instead leaves the record Ortam keeps of a sandbox deleted behind Derive's back.
-    const gone = { now: false, deleted: false }
-    const sshGrants: Array<unknown> = []
-    let stopped = false
-    const provisioning = { ready: false }
-    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init)
-      const url = new URL(request.url)
-      if (url.host === "get.ortam.dev")
-        return Response.json({
-          ssh_host: "ssh.ortam.test",
-          ssh_port: 2222,
-          ssh_host_key: "ssh-ed25519 AAAAhost",
-        })
-      const path = url.pathname.replace("/v1", "")
-      expect(request.headers.get("Authorization")).toBe("Bearer managed-ortam-key")
-      const key = request.headers.get("Idempotency-Key") ?? ""
-      if (request.method !== "GET") expect(key).not.toBe("")
-      const sandbox = { id: "sbx", phase: deleted ? "deleted" : stopped ? "stopped" : "running" }
-      // Creating and resuming are commands; a stop or delete is the sandbox's own operation.
-      const operation = (kind: string) =>
-        kind === "stop" || kind === "delete"
-          ? { id: `op-${kind}`, kind, resource_id: "sbx", state: "completed" }
-          : { id: `op-${kind}`, kind: "execute", resource_id: `run-${kind}`, state: "running" }
-      if (path === "/sandboxes" && request.method === "GET") return Response.json([])
-      if (path === "/sandboxes" && request.method === "POST") {
-        const body = (await request.json()) as Record<string, unknown>
-        creates.push({ body, key })
-        const status = createOutcome.status
-        const hold = createOutcome.holdNext
-        createOutcome.holdNext = undefined
-        if (status !== 200) {
-          await hold
-          return new Response(null, { status })
-        }
-        const fingerprint = JSON.stringify(body)
-        if (created.has(key) && created.get(key) !== fingerprint)
-          return new Response(null, { status: 409 })
-        created.set(key, fingerprint)
-        await hold
-        if (createOutcome.loseNext) {
-          createOutcome.loseNext = false
-          throw new Error("create response lost")
-        }
-        return Response.json(
-          {
-            operation: { id: "op-made", kind: "create", resource_id: "sbx", state: "completed" },
-            resource: sandbox,
-          },
-          { status: 201 },
-        )
-      }
-      if (gone.now && /^\/(sandboxes\/sbx|executions\/)/.test(path))
-        return new Response(null, { status: 404 })
-      if (gone.deleted && path === "/sandboxes/sbx/ssh-access")
-        return Response.json({ code: "not_found" }, { status: 404 })
-      if (gone.deleted && path.startsWith("/sandboxes/sbx/"))
-        return Response.json({ code: "sandbox_deleted" }, { status: 409 })
-      if (gone.deleted && path === "/sandboxes/sbx" && request.method === "GET")
-        return Response.json({ id: "sbx", phase: "deleted" })
-      if (path === "/sandboxes/sbx") {
-        if (request.method === "DELETE") {
-          deleted = true
-          return Response.json({ operation: operation("delete") })
-        }
-        return Response.json(sandbox)
-      }
-      if (path === "/sandboxes/sbx/ssh-access") {
-        if (request.method === "GET") return Response.json([])
-        sshGrants.push(await request.json())
-        return Response.json({})
-      }
-      if (path.startsWith("/operations/"))
-        return Response.json(operation(path.slice("/operations/op-".length)))
-      if (path === "/sandboxes/sbx/stop") {
-        stopped = true
-        return Response.json({ operation: operation("stop") })
-      }
-      if (path === "/sandboxes/sbx/executions" && request.method === "POST") {
-        const body = (await request.json()) as Record<string, unknown> & { argv: string[] }
-        const kind = key.endsWith("-setup") ? "create" : key.endsWith("-resume") ? "resume" : null
-        if (kind) {
-          const sent = JSON.stringify(body)
-          if ((keyed.get(key) ?? sent) !== sent) return new Response(null, { status: 409 })
-          keyed.set(key, sent)
-          stopped = false
-          if (kind === "create") setups.push({ body, key })
-          return Response.json({ operation: operation(kind), resource: { id: `run-${kind}` } })
-        }
-        launches.push({ body, key })
-        // Ortam refuses a key it has seen with any other request, variables included.
-        const fingerprint = JSON.stringify(body)
-        const old = processes.get(key)
-        if (old && old.body !== fingerprint) return new Response(null, { status: 409 })
-        const process = old ?? { body: fingerprint, id: `process-${processes.size + 1}` }
-        processes.set(key, process)
-        if (responseLoss.next) {
-          responseLoss.next = false
-          throw new Error("process response lost")
-        }
-        return Response.json({
-          operation: {
-            id: "op-launch",
-            kind: "execute",
-            resource_id: process.id,
-            state: "running",
-          },
-          resource: { id: process.id },
-        })
-      }
-      const [, run, output, stream] =
-        /^\/executions\/([^/]+)(\/output)?(?:\/(\w+))?$/.exec(path) ?? []
-      if (run === "run-create")
-        return Response.json({
-          id: run,
-          sandbox_id: "sbx",
-          state: provisioning.ready ? "exited" : "accepted",
-          exit_code: provisioning.ready ? 0 : null,
-        })
-      if (run === "run-resume")
-        return Response.json({ id: run, sandbox_id: "sbx", state: "exited", exit_code: 0 })
-      const finished = processOutcome.finished
-      if (run && !output)
-        return Response.json({
-          id: run,
-          sandbox_id: "sbx",
-          state: finished?.state ?? "running",
-          exit_code: finished?.exit_code ?? null,
-        })
-      if (run && finished && !stream)
-        return Response.json({
-          stdout: { durable_end: finished.stdout.length },
-          stderr: { durable_end: finished.stderr.length },
-        })
-      if (run && finished && (stream === "stdout" || stream === "stderr")) {
-        processReads.push(url.searchParams.get("limit"))
-        return new Response(finished[stream])
-      }
-      throw new Error(`Unexpected Ortam request: ${request.method} ${path}`)
-    }) as typeof fetch
-    const runtime = {
-      provider: "ortam" as const,
-      apiUrl: "https://ortam.test/v1",
-      runnerPath: "/opt/derive/bin/derive.js",
-      limits: { global: 100, workspace: 20 },
-      managed: { apiKey: "managed-ortam-key", workspaceIds: new Set(["default"]) },
-    }
-    const made = await setup(name, {
-      runtime,
-      runtimeFetch: fetcher,
-      baseUrl: "http://derive.test",
-      sessionTransport: options.sessionTransport,
-      detachAfterResponse: options.reserveOnly,
-    })
-    await made.app.request(
-      "/v1/accounts",
-      jsonAs(as(owner.email), {
-        provider: "codex",
-        kind: "api_key",
-        secret: "sk-codex-0001234",
-        shared: true,
-      }),
-    )
-    const deps = machineDepsFrom(made.meta, {
-      secret: "test-encryption-key",
-      server: "http://derive.test",
-      config: runtime,
-      fetcher,
-    })
-    if (!deps) throw new Error("no managed Ortam machine deps")
+    const made = await cloudSetup(name, options)
+    const { deps, boat } = made
     const agent = await createAgent(made.app, {
       machine: "derive",
       provider: "codex",
-      sandbox: {
-        fresh: options.fresh ?? true,
-        ...(options.snapshot ? { snapshot: options.snapshot } : {}),
-      },
+      sandbox: { fresh: options.fresh ?? true },
     })
     const body = jsonAs(as(ed.email), {
       agent_id: agent.id,
@@ -4598,7 +4633,6 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     expect(response.status).toBe(201)
     const job = (await response.json()) as { id: string }
     const until = async (phase: string) => {
-      provisioning.ready = true
       for (let i = 0; i < 12; i++) {
         const current = await made.meta.getJob(job.id)
         if (current?.machine_phase === phase) return
@@ -4611,69 +4645,170 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
       }
       expect((await made.meta.getJob(job.id))?.machine_phase).toBe(phase)
     }
-    return {
-      ...made,
-      deps,
-      job,
-      agent,
-      until,
-      launches,
-      processes,
-      responseLoss,
-      creates,
-      createOutcome,
-      processOutcome,
-      processReads,
-      provisioning,
-      sshGrants,
-      setups,
-      gone,
-    }
+    return { ...made, ...boat, job, agent, until }
   }
 
+  it("keeps queued cloud turns off an owner runner after changing machines", async () => {
+    const { app, meta, agent, job } = await machineFixture("jobs-cloud-owner-switch", {
+      reserveOnly: true,
+    })
+    const switching = await app.request(
+      `/v1/agents/${agent.id}`,
+      jsonAs(as(owner.email), { machine: "owner" }, "PATCH"),
+    )
+    expect(switching.status).toBe(409)
+    await meta.updateAgent(agent.id, "default", { machine: "owner" })
+    const local = await ask(app, owner.email, agent.id, "Local only")
+    expect(local.status).toBe(201)
+    expect((await pull(app, agent)).map((j) => j.id)).toEqual([
+      ((await local.json()) as { id: string }).id,
+    ])
+    expect((await meta.getJob(job.id))?.status).toBe("queued")
+  })
+
+  it("fails only jobs waiting for a shared machine and preserves owner work", async () => {
+    const { app, agent, meta, job, deps } = await machineFixture("jobs-shared-failure", {
+      reserveOnly: true,
+      fresh: false,
+    })
+    const local = await meta.createJob({
+      id: newId("job"),
+      agent_id: agent.id,
+      org_id: "default",
+      kind: "ask",
+      instruction: "owner work",
+    })
+    await meta.transitionAgentSandbox(agent.id, "default", 0, {
+      phase: "failed",
+      state_json: JSON.stringify({ failures: 3 }),
+    })
+    await machinePass(deps, { maxRequests: 400, maxTransitions: 200 })
+    expect((await meta.getJob(job.id))?.status).toBe("failed")
+    expect(await meta.getJob(local.id)).toEqual(local)
+    const former = await createAgent(app)
+    await meta.transitionAgentSandbox(former.id, "default", 0, {
+      phase: "failed",
+      state_json: JSON.stringify({
+        provider: "retired",
+        identity: "previous",
+        retired_at: new Date().toISOString(),
+      }),
+    })
+    const removed = await app.request(`/v1/agents/${former.id}`, {
+      method: "DELETE",
+      headers: as(owner.email),
+    })
+    expect(removed.status).toBe(204)
+  })
+
+  it("refuses shared tasks and deletion before changing a retired agent", async () => {
+    const { app, meta, agent, job } = await machineFixture("jobs-retired-shared", {
+      reserveOnly: true,
+      fresh: false,
+    })
+    const before = await meta.transitionAgentSandbox(agent.id, "default", 0, {
+      phase: "ready",
+      sandbox_id: "old",
+      state_json: JSON.stringify({ provider: "retired", identity: "previous" }),
+    })
+    expect(before).toBeTruthy()
+    const queued = await meta.getJob(job.id)
+    const task = await ask(app, owner.email, agent.id, "Modify the existing disk")
+    expect(task.status).toBe(409)
+    expect(await task.text()).toMatch(/unavailable/i)
+    expect((await meta.listQueuedDeriveJobs(50)).map((j) => j.id)).not.toContain(job.id)
+    for (let i = 0; i < 2; i++) {
+      const result = await app.request(`/v1/agents/${agent.id}`, {
+        method: "DELETE",
+        headers: as(owner.email),
+      })
+      expect(result.status).toBe(409)
+      expect(await result.text()).toMatch(/retired/i)
+    }
+    expect(await meta.getAgent(agent.id)).toEqual(before)
+    expect(await meta.getJob(job.id)).toEqual(queued)
+  })
+
+  it("leaves retired machines untouched and reserves the only slot for a Boat job", async () => {
+    const { app, meta, boat, deps, job, until } = await machineFixture("jobs-boat-retired", {
+      reserveOnly: true,
+    })
+    await until("creating")
+    const original = await meta.getJob(job.id)
+    if (!original) throw new Error("missing reserved job")
+    const retired = { provider: "retired", api_url: "https://retired.test", sandbox_id: "former" }
+    const owned = await meta.transitionJobMachine(original.id, original.machine_rev, {
+      phase: "running",
+      machine_json: JSON.stringify({ own: retired }),
+    })
+    const agent = await createAgent(app, { machine: "derive", provider: "codex" })
+    const shared = await meta.transitionAgentSandbox(agent.id, "default", 0, {
+      phase: "provisioning",
+      sandbox_id: "former-shared",
+      state_json: JSON.stringify(retired),
+    })
+    if (!owned || !shared) throw new Error("could not seed retired machines")
+    boat.requests.length = 0
+    await advanceMachineJob(deps, owned)
+    await advanceSandbox(deps, shared)
+    expect(boat.requests).toEqual([])
+
+    const current = await createAgent(app, {
+      machine: "derive",
+      provider: "codex",
+      sandbox: { fresh: true },
+    })
+    const submitted = await app.request(
+      "/v1/jobs",
+      jsonAs(as(ed.email), {
+        agent_id: current.id,
+        instruction: "Run on Boat",
+      }),
+      { outgoing: { once: () => {} } },
+    )
+    expect(submitted.status).toBe(201)
+    const active = (await submitted.json()) as { id: string }
+    const limited = { ...deps, config: { ...deps.config, limits: { global: 1, workspace: 1 } } }
+    for (let i = 0; i < 4; i++)
+      await machinePass(limited, { maxRequests: 400, maxTransitions: 200 })
+    expect((await meta.getJob(active.id))?.machine_phase).toBe("running")
+    expect(boat.calls).toEqual(["create bx_1 - small", "launch bx_1"])
+    expect(boat.requests.some((url) => url.includes("former"))).toBe(false)
+    const parked = await meta.transitionJobMachine(owned.id, owned.machine_rev, { phase: "parked" })
+    const result = await app.request(`/v1/agents/${original.agent_id}`, {
+      method: "DELETE",
+      headers: as(owner.email),
+    })
+    expect(result.status).toBe(409)
+    expect(await result.text()).toMatch(/retired/i)
+    expect(await meta.getJob(job.id)).toEqual(parked)
+    expect(await meta.getAgent(agent.id)).toEqual(shared)
+  })
+
   it("tells the job how its runner ended when the machine stops before it reports", async () => {
-    const { meta, deps, job, until, processOutcome, processReads } =
-      await cloudSetup("jobs-ortam-runner-exit")
+    const { meta, deps, job, until, boat } = await machineFixture("jobs-boat-runner-exit")
     await until("running")
     const running = await meta.getJob(job.id)
-    if (!running) throw new Error("missing running Ortam job")
-    expect(processReads).toEqual([])
-    processOutcome.finished = {
-      state: "exited",
-      exit_code: 1,
-      stdout: "",
-      stderr: [
-        "\u001b[33mnpm WARN\u001b[0m deprecated",
-        "Authorization: Bearer dkjob_0123456789abcdef",
-        "+ test '2.1.302 (Claude Code)' = '2.1.309 (Claude Code)'",
-        "",
-      ].join("\n"),
-    }
+    if (!running) throw new Error("missing running job")
+    boat.exit("bx_1")
     await advanceMachineJob(deps, running)
     const stopping = await meta.getJob(job.id)
     expect(stopping?.machine_phase).toBe("stopping")
-    expect(processReads.at(-1)).toBe("4096")
-    expect(JSON.parse(stopping?.machine_json ?? "{}").exit).toEqual({
-      status: "exited",
-      code: 1,
-      tail: "npm WARN deprecated | Authorization: [redacted] | + test '2.1.302 (Claude Code)' = '2.1.309 (Claude Code)'",
-    })
+    expect(JSON.parse(stopping?.machine_json ?? "{}").exit).toEqual({ status: "exited" })
     await until("parked")
     const failed = await meta.getJob(job.id)
     expect(failed?.status).toBe("failed")
     const failure = JSON.parse(failed?.result_json ?? "{}").failure
     expect(failure.retryable).toBe(true)
-    expect(failure.reason).toBe(
-      "The machine stopped before the job reported back. The runner exited with code 1. Last output: npm WARN deprecated | Authorization: [redacted] | + test '2.1.302 (Claude Code)' = '2.1.309 (Claude Code)'",
-    )
+    expect(failure.reason).toContain("The runner exited")
     expect(failure.reason).not.toContain("dkjob_")
   })
 
   it("names the run budget when the deadline stops a runner that never reported", async () => {
-    const { meta, deps, job, until } = await cloudSetup("jobs-ortam-runner-deadline")
+    const { meta, deps, job, until } = await machineFixture("jobs-boat-runner-deadline")
     await until("running")
     const running = await meta.getJob(job.id)
-    if (!running) throw new Error("missing running Ortam job")
+    if (!running) throw new Error("missing running Boat job")
     const machine = JSON.parse(running.machine_json ?? "{}")
     const late = { ...deps, now: () => new Date(Date.parse(machine.deadline_at) + 1) }
     await advanceMachineJob(late, running)
@@ -4686,89 +4821,8 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     )
   })
 
-  it("launches on Ortam, which stops nothing itself, with a stop timer armed past the turn", async () => {
-    const { meta, deps, job, until, launches } = await cloudSetup("jobs-ortam-armed")
-    await until("running")
-    const running = await meta.getJob(job.id)
-    if (!running) throw new Error("missing running Ortam job")
-    const machine = JSON.parse(running.machine_json ?? "{}")
-    expect(launches).toHaveLength(1)
-    const { argv, timeout_seconds } = launches[0]?.body as {
-      argv: string[]
-      timeout_seconds: number
-    }
-    expect(timeout_seconds).toBeGreaterThan(60)
-    expect(timeout_seconds).toBeLessThanOrEqual(21600)
-    // The machine powers itself off ten minutes after the runner's own timeout, whether or
-    // not this controller is still there; the runner starts in Derive's directory.
-    expect(argv.slice(3, 6)).toEqual(["derive", String(timeout_seconds + 600), "/home/ortam"])
-    expect(argv[2]).toContain("derive-stop.service")
-    await advanceMachineJob(
-      { ...deps, now: () => new Date(Date.parse(machine.deadline_at) + 1) },
-      running,
-    )
-    expect((await meta.getJob(job.id))?.machine_phase).toBe("stopping")
-    await until("parked")
-  })
-
-  const VANISHED =
-    "The machine for this job is gone from the provider, so it was given up before the runner reported back."
-
-  it.each([
-    "now",
-    "deleted",
-  ] as const)("lets go of a machine the provider no longer has instead of asking after it every pass (%s)", async (how) => {
-    const { meta, job, until, launches, gone, processOutcome } = await cloudSetup(
-      `jobs-ortam-vanished-${how}`,
-    )
-    await until("running")
-    expect(launches).toHaveLength(1)
-    gone[how] = true
-    // A sandbox deleted elsewhere still answers, as a deleted record whose command was ended
-    // and which refuses every further call.
-    if (how === "deleted")
-      processOutcome.finished = { state: "interrupted", stdout: "", stderr: "" }
-    await until("released")
-    const failed = await meta.getJob(job.id)
-    expect(failed?.status).toBe("failed")
-    expect(JSON.parse(failed?.result_json ?? "{}").failure).toEqual({
-      reason: VANISHED,
-      retryable: true,
-    })
-  })
-
-  it("rebuilds a shared sandbox the provider no longer has for the agent's next job", async () => {
-    const fixture = await cloudSetup("jobs-ortam-shared-vanished", { fresh: false })
-    const { meta, deps, job, until, creates, gone } = fixture
-    await until("running")
-    expect(creates).toHaveLength(1)
-    gone.now = true
-    await until("released")
-    expect((await meta.getJob(job.id))?.status).toBe("failed")
-    expect(JSON.parse((await meta.getJob(job.id))?.result_json ?? "{}").failure.reason).toBe(
-      VANISHED,
-    )
-    const deleting = await meta.getAgent(fixture.agent.id)
-    expect(deleting?.sandbox_phase).toBe("deleting")
-    expect(JSON.parse(deleting?.sandbox_state_json ?? "{}").holder).toBeNull()
-    if (!deleting) throw new Error("missing deleting agent")
-    const retired = await advanceSandbox(deps, deleting)
-    expect(retired?.sandbox_phase).toBe("failed")
-    expect(JSON.parse(retired?.sandbox_state_json ?? "{}").failures).toBe(1)
-    gone.now = false
-    const next = await fixture.app.request(
-      "/v1/jobs",
-      jsonAs(as(ed.email), { agent_id: fixture.agent.id, instruction: "Fix the parser again" }),
-    )
-    expect(next.status).toBe(201)
-    const later = { ...deps, now: () => new Date(Date.now() + 11 * 60_000) }
-    for (let i = 0; i < 6 && creates.length < 2; i++)
-      await machinePass(later, { maxRequests: 400, maxTransitions: 2 })
-    expect(creates).toHaveLength(2)
-  })
-
   it("freezes shared creation and retires a lost response after admission is removed", async () => {
-    const fixture = await cloudSetup("jobs-ortam-shared-create-recovery", {
+    const fixture = await machineFixture("jobs-boat-shared-create-recovery", {
       reserveOnly: true,
       fresh: false,
     })
@@ -4778,7 +4832,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     const first = await fixture.meta.getAgent(fixture.agent.id)
     if (!first) throw new Error("missing shared agent")
     expect(first.sandbox_phase).toBe("creating")
-    fixture.createOutcome.loseNext = true
+    fixture.limited.lostReplies = 1
     await advanceSandbox(fixture.deps, first).catch(() => null)
     expect(fixture.creates).toHaveLength(1)
     const submitted = await fixture.meta.getAgent(fixture.agent.id)
@@ -4805,14 +4859,14 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     expect((await fixture.meta.getAgent(fixture.agent.id))?.sandbox_phase).toBeNull()
     expect(fixture.creates).toHaveLength(2)
     expect(fixture.creates[1]).toEqual(fixture.creates[0])
-    expect(fixture.launches).toHaveLength(0)
+    expect(fixture.launches.size).toBe(0)
   })
 
   it.each([
     true,
     false,
-  ])("deletes an unsubmitted shared creation with provider key available: %s", async (configured) => {
-    const fixture = await cloudSetup(`jobs-ortam-shared-unsubmitted-delete-${configured}`, {
+  ])("deletes an unsubmitted shared creation with workspace connected: %s", async (configured) => {
+    const fixture = await machineFixture(`jobs-boat-shared-unsubmitted-delete-${configured}`, {
       reserveOnly: true,
       fresh: false,
     })
@@ -4827,25 +4881,27 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     expect((await deleting()).status).toBe(409)
     const paused = await fixture.meta.getAgent(fixture.agent.id)
     if (!paused) throw new Error("missing paused agent")
-    await advanceSandbox(
-      configured
-        ? fixture.deps
-        : { ...fixture.deps, config: { ...fixture.deps.config, managed: undefined } },
-      paused,
-    )
+    if (!configured) {
+      const disconnected = await fixture.app.request("/v1/runtime/connection", {
+        method: "DELETE",
+        headers: as(owner.email),
+      })
+      expect(disconnected.status).toBe(200)
+    }
+    await advanceSandbox(fixture.deps, paused)
     expect((await deleting()).status).toBe(204)
     expect(await fixture.meta.getAgent(fixture.agent.id)).toBeNull()
     expect(fixture.creates).toHaveLength(0)
-    expect(fixture.launches).toHaveLength(0)
+    expect(fixture.launches.size).toBe(0)
   })
 
   it("does not show a fresh agent a shared sandbox left from before", async () => {
-    const fixture = await cloudSetup("jobs-ortam-fresh-stale-runtime", { fresh: true })
+    const fixture = await machineFixture("jobs-boat-fresh-stale-runtime", { fresh: true })
     const agent = await fixture.meta.getAgent(fixture.agent.id)
     if (!agent) throw new Error("missing agent")
     await fixture.meta.transitionAgentSandbox(agent.id, agent.org_id, agent.sandbox_rev, {
       phase: "failed",
-      state_json: JSON.stringify({ failures: 1, create_problem: "old sandbox" }),
+      state_json: JSON.stringify({ provider: "boat", failures: 1, create_problem: "old sandbox" }),
     })
     const response = await fixture.app.request(`/v1/agents/${fixture.agent.id}`, {
       headers: as(owner.email),
@@ -4854,10 +4910,20 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
       runtime: { phase: string | null; reason: string | null }
     }
     expect(visible.runtime).toMatchObject({ phase: null, reason: null })
+    const fresh = await fixture.meta.getAgent(agent.id)
+    if (!fresh) throw new Error("missing agent")
+    await fixture.meta.transitionAgentSandbox(agent.id, agent.org_id, fresh.sandbox_rev, {
+      phase: "failed",
+      state_json: JSON.stringify({ failures: 1, failed_at: new Date().toISOString() }),
+    })
+    const retry = await fixture.app.request(`/v1/agents/${agent.id}`, { headers: as(owner.email) })
+    expect(await retry.json()).toMatchObject({
+      runtime: { provider: "boat", phase: null, reason: null },
+    })
   })
 
   it("retains a legacy shared creation without guessing its key's age", async () => {
-    const fixture = await cloudSetup("jobs-ortam-shared-create-legacy", {
+    const fixture = await machineFixture("jobs-boat-shared-create-legacy", {
       reserveOnly: true,
       fresh: false,
     })
@@ -4889,11 +4955,11 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     const visible = (await response.json()) as { runtime: { reason: string | null } }
     expect(visible.runtime.reason).toMatch(/manual recovery/)
     expect(JSON.stringify(visible)).not.toContain("create_request")
-    expect(JSON.stringify(visible)).not.toContain("managed-ortam-key")
+    expect(JSON.stringify(visible)).not.toContain(workspaceKey)
   })
 
   const attemptCreate = async (
-    fixture: Awaited<ReturnType<typeof cloudSetup>>,
+    fixture: Awaited<ReturnType<typeof machineFixture>>,
     deps = fixture.deps,
   ) => {
     for (let i = 0; i < 4 && fixture.creates.length === 0; i++) {
@@ -4905,9 +4971,9 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
   }
 
   it("replays the durable create body after response loss and deployment changes", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-replay", { reserveOnly: true })
+    const fixture = await machineFixture("jobs-boat-create-replay", { reserveOnly: true })
     await fixture.until("creating")
-    fixture.createOutcome.loseNext = true
+    fixture.limited.lostReplies = 1
     await attemptCreate(fixture)
     const first = await fixture.meta.getJob(fixture.job.id)
     const machine = JSON.parse(first?.machine_json ?? "{}")
@@ -4927,9 +4993,9 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     )
     expect((await fixture.meta.getJob(fixture.job.id))?.machine_phase).toBe("provisioning")
     expect(fixture.creates[1]).toEqual(fixture.creates[0])
-    // The setup that runs is the one frozen with the create, not the deployment's newer one.
-    expect(fixture.setups).toHaveLength(1)
-    expect(fixture.setups[0]?.body.argv.at(-1)).not.toContain("new-runner.tgz")
+    expect(fixture.boxes.size).toBe(1)
+    expect(fixture.creates[1]?.body.setupScript).toContain("@derive-to/cli@")
+    expect(fixture.creates[1]?.body.setupScript).not.toContain("new-runner.tgz")
   })
 
   it.each([
@@ -4937,11 +5003,11 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     "deadline",
     "lease",
   ])("recovers a submitted create after %s and deletes without launching", async (stop) => {
-    const fixture = await cloudSetup(`jobs-ortam-create-retire-${stop}`, {
+    const fixture = await machineFixture(`jobs-boat-create-retire-${stop}`, {
       reserveOnly: true,
     })
     await fixture.until("creating")
-    fixture.createOutcome.loseNext = true
+    fixture.limited.lostReplies = 1
     await attemptCreate(fixture)
     const first = await fixture.meta.getJob(fixture.job.id)
     const machine = JSON.parse(first?.machine_json ?? "{}")
@@ -4966,11 +5032,11 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     expect((await fixture.meta.getJob(fixture.job.id))?.machine_phase).toBe("released")
     expect(fixture.creates).toHaveLength(2)
     expect(fixture.creates[1]).toEqual(fixture.creates[0])
-    expect(fixture.launches).toHaveLength(0)
+    expect(fixture.launches.size).toBe(0)
   })
 
   it("settles the turn deadline while a submitted create operation is still queued", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-deadline-queued", {
+    const fixture = await machineFixture("jobs-boat-create-deadline-queued", {
       reserveOnly: true,
     })
     await fixture.until("creating")
@@ -4985,7 +5051,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     const queued = await fixture.meta.getJob(fixture.job.id)
     expect(queued?.status).not.toBe("running")
     expect(queued?.machine_phase).toBe("provisioning")
-    expect(JSON.parse(queued?.machine_json ?? "{}").own.sandbox_id).toBe("sbx")
+    expect(JSON.parse(queued?.machine_json ?? "{}").own.sandbox_id).toBe("bx_1")
     fixture.provisioning.ready = true
     for (let i = 0; i < 6; i++) {
       const current = await fixture.meta.getJob(fixture.job.id)
@@ -4993,11 +5059,11 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
       await advanceMachineJob(deps, current)
     }
     expect((await fixture.meta.getJob(fixture.job.id))?.machine_phase).toBe("released")
-    expect(fixture.launches).toHaveLength(0)
+    expect(fixture.launches.size).toBe(0)
   })
 
   it("fences a refusing first attempt against an accepted concurrent replay", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-concurrent-refusal", {
+    const fixture = await machineFixture("jobs-boat-create-concurrent-refusal", {
       reserveOnly: true,
     })
     await fixture.until("creating")
@@ -5029,9 +5095,9 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
       const after = await fixture.meta.getJob(fixture.job.id)
       expect(after?.machine_phase).toBe("provisioning")
       expect(after?.status).toBe("running")
-      expect(JSON.parse(after?.machine_json ?? "{}").own.sandbox_id).toBe("sbx")
+      expect(JSON.parse(after?.machine_json ?? "{}").own.sandbox_id).toBe("bx_1")
       expect(fixture.creates[1]).toEqual(fixture.creates[0])
-      expect(fixture.launches).toHaveLength(0)
+      expect(fixture.launches.size).toBe(0)
     } finally {
       refuse()
       accepted()
@@ -5040,7 +5106,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
   })
 
   it("settles a persisted recovery diagnostic after interruption before job failure", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-held-interruption", {
+    const fixture = await machineFixture("jobs-boat-create-held-interruption", {
       reserveOnly: true,
     })
     await fixture.until("creating")
@@ -5064,7 +5130,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
   })
 
   it("does not submit a reserved create once its turn deadline has passed", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-expired-unsubmitted", {
+    const fixture = await machineFixture("jobs-boat-create-expired-unsubmitted", {
       reserveOnly: true,
     })
     await fixture.until("creating")
@@ -5080,7 +5146,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
   })
 
   it("releases a definitive preallocation refusal without retrying for the entire turn", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-refused", { reserveOnly: true })
+    const fixture = await machineFixture("jobs-boat-create-refused", { reserveOnly: true })
     await fixture.until("creating")
     fixture.createOutcome.status = 422
     await attemptCreate(fixture)
@@ -5089,11 +5155,11 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
   })
 
   it("retains an unknown allocation if a later retry is refused", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-uncertain-refused", {
+    const fixture = await machineFixture("jobs-boat-create-uncertain-refused", {
       reserveOnly: true,
     })
     await fixture.until("creating")
-    fixture.createOutcome.loseNext = true
+    fixture.limited.lostReplies = 1
     await attemptCreate(fixture)
     fixture.createOutcome.status = 422
     const first = await fixture.meta.getJob(fixture.job.id)
@@ -5113,34 +5179,8 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     })
   })
 
-  it("keeps recovery identity without replaying outside Ortam's idempotency window", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-stale", { reserveOnly: true })
-    await fixture.until("creating")
-    fixture.createOutcome.loseNext = true
-    await attemptCreate(fixture)
-    const first = await fixture.meta.getJob(fixture.job.id)
-    if (!first) throw new Error("missing uncertain job")
-    const machine = JSON.parse(first.machine_json ?? "{}")
-    await advanceMachineJob(
-      {
-        ...fixture.deps,
-        now: () =>
-          new Date(
-            Date.parse(machine.own.create_submitted_at ?? first.started_at) + 24 * 60 * 60_000,
-          ),
-      },
-      first,
-    )
-    const after = await fixture.meta.getJob(fixture.job.id)
-    expect(fixture.creates).toHaveLength(1)
-    expect(after?.machine_phase).toBe("creating")
-    expect(after?.status).not.toBe("running")
-    expect(JSON.parse(after?.machine_json ?? "{}").own.generation).toBe(machine.own.generation)
-    expect(JSON.parse(after?.machine_json ?? "{}").waiting.reason).toMatch(/manual recovery/)
-  })
-
   it("does not invent a replay body for a legacy uncertain create", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-legacy", { reserveOnly: true })
+    const fixture = await machineFixture("jobs-boat-create-legacy", { reserveOnly: true })
     await fixture.until("creating")
     const first = await fixture.meta.getJob(fixture.job.id)
     if (!first) throw new Error("missing legacy job")
@@ -5160,22 +5200,9 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     expect(JSON.parse(after?.machine_json ?? "{}").waiting.reason).toMatch(/manual recovery/)
   })
 
-  it("lets Ortam infer the size of a restored snapshot", async () => {
-    const fixture = await cloudSetup("jobs-ortam-create-snapshot-size", {
-      snapshot: "spt_01h455vb4pex5vsknk084sn02q",
-      reserveOnly: true,
-    })
-    await fixture.until("creating")
-    await attemptCreate(fixture)
-    expect(fixture.creates[0]?.body.snapshot_id).toBe("01890a5d-ac96-774b-bcce-b302099a8057")
-    expect(fixture.creates[0]?.body).not.toHaveProperty("size")
-  })
-
   it("only the running session's starter is listed for SSH on the sandbox", async () => {
-    const tunnel = { connect: vi.fn(), accept: vi.fn() }
-    const { app, meta, job, agent, until, sshGrants } = await cloudSetup("jobs-ortam-attach", {
+    const { app, meta, job, agent, until, sshGrants } = await machineFixture("jobs-boat-attach", {
       session: true,
-      sessionTransport: tunnel as unknown as AppDeps["sessionTransport"],
     })
     await until("running")
     const publicKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOx3 ed@laptop"
@@ -5188,19 +5215,15 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     const opened = await attach(as(ed.email))
     expect(opened.status).toBe(200)
     const current = await meta.getJob(job.id)
-    // Ortam's own gateway, with the sandbox as the user: Derive relays nothing.
     expect(await opened.json()).toEqual({
-      host: "ssh.ortam.test",
-      port: 2222,
-      user: "sbx",
+      host: "203.0.113.10",
+      port: 22,
+      user: "user",
       host_key: "ssh-ed25519 AAAAhost",
       tmux_session: "derive",
     })
-    const granted = [
-      { user_id: expect.stringMatching(/^derive-[a-f0-9]{32}$/), public_keys: [publicKey] },
-    ]
+    const granted = [publicKey]
     expect(sshGrants).toEqual(granted)
-    // The tunnel through Derive opens nothing: no provider offers one any more.
     const relayed = await app.request(`/v1/jobs/${job.id}/ssh`, {
       headers: {
         ...as(ed.email),
@@ -5208,14 +5231,13 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
         "x-derive-job-claim": current?.started_at ?? "",
       },
     })
-    expect(relayed.status).toBe(409)
-    expect(tunnel.connect).not.toHaveBeenCalled()
-    if (!current) throw new Error("missing attached Ortam session")
+    expect(relayed.status).toBe(404)
+    if (!current) throw new Error("missing attached Boat session")
     const machine = JSON.parse(current.machine_json ?? "{}")
     await meta.transitionJobMachine(job.id, current.machine_rev, { phase: "parked" })
     expect((await attach(as(ed.email))).status).toBe(409)
     const parked = await meta.getJob(job.id)
-    if (!parked) throw new Error("missing parked Ortam session")
+    if (!parked) throw new Error("missing parked Boat session")
     await meta.transitionJobMachine(job.id, parked.machine_rev, {
       phase: "running",
       machine_json: JSON.stringify(machine),
@@ -5224,7 +5246,7 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     expect((await attach(as(ed.email))).status).toBe(409)
     await meta.updateJob(job.id, { meta_json: current.meta_json })
     const fresh = await meta.getJob(job.id)
-    if (!fresh) throw new Error("missing running Ortam session")
+    if (!fresh) throw new Error("missing running Boat session")
     delete machine.own
     await meta.transitionJobMachine(job.id, fresh.machine_rev, {
       phase: "running",
@@ -5234,13 +5256,13 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     expect(sshGrants).toEqual(granted)
   })
 
-  it("replays a launch after losing its response, with the same key and request", async () => {
-    const { meta, deps, job, until, launches, processes, responseLoss } = await cloudSetup(
-      "jobs-ortam-legacy-launch",
-    )
+  it("recovers a lost launch response from the runner marker without a second launch", async () => {
+    const { meta, deps, job, until, boat } = await machineFixture("jobs-boat-legacy-launch", {
+      reserveOnly: true,
+    })
     await until("ready")
     const ready = await meta.getJob(job.id)
-    if (!ready) throw new Error("missing ready Ortam job")
+    if (!ready) throw new Error("missing ready Boat job")
     const machine = JSON.parse(ready.machine_json ?? "{}")
     machine.launch_timeout_seconds = Math.ceil(
       (Date.parse(machine.deadline_at) - Date.now()) / 1000,
@@ -5250,9 +5272,9 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
       machine_json: JSON.stringify(machine),
     })
     if (!launching) throw new Error("legacy launch reservation lost")
-    responseLoss.next = true
+    boat.limited.lostLaunchReplies = 1
     await expect(advanceMachineJob(deps, launching)).rejects.toThrow(
-      "Ortam request outcome is unknown",
+      "boat.dev request outcome is unknown",
     )
     expect((await meta.getJob(job.id))?.machine_phase).toBe("launching")
     const replay = await meta.getJob(job.id)
@@ -5260,265 +5282,13 @@ describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: managed Ortam machine
     await advanceMachineJob(deps, replay)
     const running = await meta.getJob(job.id)
     expect(running?.machine_phase).toBe("running")
-    expect(processes.size).toBe(1)
-    expect(launches.map(({ key }) => key)).toEqual([
-      `derive-job-${machine.turn}-launch`,
-      `derive-job-${machine.turn}-launch`,
-    ])
-    expect(launches[0]?.body.timeout_seconds).toBe(machine.launch_timeout_seconds)
-    // Ortam answers a repeat only when nothing in it changed, the runner's variables included.
-    expect(launches[1]?.body).toEqual(launches[0]?.body)
-    expect(JSON.parse(running?.machine_json ?? "{}").process_id).toBe("process-1")
-  })
-})
-
-describe.runIf(process.env.DERIVE_TEST_DB === "pg")("jobs: model plan connections", () => {
-  const fixture = async (provider: "managed" | "ortam" | "boat", https = true) => {
-    const calls: Request[] = []
-    const starts: { env: Record<string, string>; setup: string }[] = []
-    let sandboxes = 0
-    const deleted: string[] = []
-    const identity = { organization_id: "compute-org", user_id: "compute-user" }
-    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
-      const request = new Request(input, init)
-      calls.push(request.clone())
-      const url = new URL(request.url)
-      const boat = url.hostname === "boat.dev"
-      const path = url.pathname.replace(boat ? "/api/v1" : "/v1", "")
-      if (path === "/me") return Response.json({ user: { id: identity.user_id } })
-      if (path === "/sandboxes" && request.method === "GET") return Response.json([])
-      if (path === "/sandboxes" && request.method === "POST") {
-        const body = await request.json()
-        const id = `login-sandbox-${++sandboxes}`
-        if (boat) starts.push({ env: body.env, setup: body.setupScript })
-        return Response.json(
-          boat
-            ? { sandbox: { id, state: "provisioned" } }
-            : {
-                operation: { id: "create", kind: "create", resource_id: id, state: "completed" },
-                resource: { id, phase: "stopped" },
-              },
-        )
-      }
-      const id = path.split("/")[2] ?? ""
-      // Ortam runs setup as the sandbox's first command, with the sign-in's variables.
-      if (!boat && path.endsWith("/executions")) {
-        const body = await request.json()
-        starts.push({ env: body.env, setup: body.argv.at(-1) })
-        return Response.json({
-          operation: { id: "setup", kind: "execute", resource_id: "setup-run", state: "pending" },
-          resource: { id: "setup-run" },
-        })
-      }
-      if (request.method === "DELETE" || (boat && path.endsWith("/stop"))) {
-        deleted.push(id)
-        return Response.json(
-          boat
-            ? {}
-            : { operation: { id: "delete", kind: "delete", resource_id: id, state: "pending" } },
-        )
-      }
-      if (boat && path.startsWith("/sandboxes/"))
-        return Response.json({ sandbox: { id, state: "running", createdById: identity.user_id } })
-      throw new Error(`Unexpected account compute request: ${request.method} ${url}`)
-    }) as typeof fetch
-    const workspaceIds = new Set(["default"])
-    const made = await setup(`plan-${provider}-${newId("test")}`, {
-      baseUrl: `${https ? "https" : "http"}://derive.test`,
-      runtime: {
-        apiUrl: "https://api.ortam.dev/v1",
-        runnerPath: "/opt/derive/bin/derive.js",
-        managed: { apiKey: "managed-compute-key", workspaceIds },
-        limits: { global: 100, workspace: 20 },
-      },
-      runtimeFetch: fetcher,
-    })
-    if (provider !== "managed") {
-      const connected = await made.app.request(
-        "/v1/runtime/connection",
-        jsonAs(
-          as(owner.email),
-          {
-            api_key: "workspace-compute-key",
-            // An omitted provider must now select Ortam. Boat is an explicit choice.
-            ...(provider === "boat" ? { provider } : {}),
-          },
-          "PUT",
-        ),
-      )
-      expect(connected.status).toBe(200)
-      expect(await connected.json()).toMatchObject({ provider, connected: true })
-    }
-    const start = async (body: Record<string, unknown> = {}) => {
-      const response = await made.app.request("/v1/accounts/login", jsonAs(as(owner.email), body))
-      expect(response.status).toBe(202)
-      const result = (await response.json()) as { id: string; phase: string }
-      expect(result.phase).toBe("starting")
-      const sandbox = starts.at(-1)
-      if (!sandbox) throw new Error("No login sandbox")
-      const callback = (body?: unknown) =>
-        made.app.request(sandbox.env.DERIVE_ACCOUNT_CALLBACK ?? "", {
-          method: body ? "POST" : "GET",
-          headers: {
-            ...bearer(sandbox.env.DERIVE_TOKEN ?? ""),
-            "content-type": "application/json",
-          },
-          ...(body ? { body: JSON.stringify(body) } : {}),
-        })
-      return { ...result, callback, sandbox }
-    }
-    return { ...made, starts, calls, deleted, start, workspaceIds }
-  }
-
-  it.each([
-    "managed",
-    "ortam",
-    "boat",
-  ] as const)("%s compute connects a private Codex plan, checks access, and cleans up its own sandbox", async (provider) => {
-    const f = await fixture(provider)
-    expect(
-      await (
-        await f.app.request("/v1/accounts/login-options", { headers: as(owner.email) })
-      ).json(),
-    ).toEqual({ device_login: true })
-    expect(
-      await (await f.app.request("/v1/agents/runtime", { headers: as(owner.email) })).json(),
-    ).toMatchObject({ enabled: true, provider: provider === "boat" ? "boat" : "ortam" })
-    const login = await f.start()
-    expect(Object.keys(login.sandbox.env).sort()).toEqual([
-      "DERIVE_ACCOUNT_CALLBACK",
-      "DERIVE_TOKEN",
-    ])
-    expect(login.sandbox.setup).toContain("@openai/codex@0.162.1")
-    expect(await (await login.callback()).json()).toEqual({ kind: "login", secret: null })
-    expect(
-      (await f.app.request(`/v1/accounts/${login.id}/login`, { headers: as(ed.email) })).status,
-    ).toBe(404)
-    expect(
-      (await login.callback({ phase: "ready", kind: "login", secret: "unchecked" })).status,
-    ).toBe(409)
-    expect(
-      (
-        await login.callback({
-          phase: "awaiting",
-          verification_url: "https://auth.openai.com/codex/device",
-          user_code: "ABCD-1234",
-        })
-      ).status,
-    ).toBe(200)
-    expect((await login.callback({ phase: "checking" })).status).toBe(200)
-    const secret = JSON.stringify({ tokens: { access_token: "test-codex-login-value" } })
-    expect((await login.callback({ phase: "ready", kind: "login", secret })).status).toBe(200)
-    const account = await f.meta.getAccount(login.id)
-    expect(account).toMatchObject({ user_id: owner.id, status: "ready", kind: "login" })
-    expect(decryptSecret(account?.secret_enc ?? "", "test-encryption-key")).toBe(secret)
-    expect(f.deleted).toEqual(["login-sandbox-1"])
-    expect((await login.callback()).status).toBe(403)
-    const shown = await f.app.request(`/v1/accounts/${login.id}/login`, {
-      headers: as(owner.email),
-    })
-    expect(await shown.text()).not.toContain("test-codex-login-value")
-  })
-
-  it("managed login stays pinned when a workspace adds compute, and cancellation restores its previous account", async () => {
-    const f = await fixture("managed")
-    const secret = JSON.stringify({ tokens: { access_token: "test-existing-codex-login" } })
-    const existing = (await (
-      await f.app.request(
-        "/v1/accounts",
-        jsonAs(as(owner.email), {
-          provider: "codex",
-          kind: "login",
-          secret,
-        }),
-      )
-    ).json()) as { id: string }
-    const login = await f.start({ account_id: existing.id })
-    const connected = await f.app.request(
-      "/v1/runtime/connection",
-      jsonAs(
-        as(owner.email),
-        {
-          provider: "boat",
-          api_key: "workspace-compute-key",
-        },
-        "PUT",
-      ),
+    expect(boat.calls.filter((call) => call.startsWith("launch"))).toEqual(["launch bx_1"])
+    expect(boat.launches.size).toBe(1)
+    const [operation] = boat.launches.keys()
+    expect(operation).toMatch(/^[a-f0-9]{64}$/)
+    expect(JSON.parse(running?.machine_json ?? "{}").process_id).toBe(`derive:${operation}`)
+    expect(boat.boxes.get("bx_1")?.env?.RUNNER_TIMEOUT_MS).toBe(
+      String(machine.launch_timeout_seconds * 1000),
     )
-    expect(connected.status).toBe(200)
-    expect((await login.callback()).status).toBe(200)
-    expect(
-      (
-        await f.app.request(`/v1/accounts/${login.id}/login`, {
-          method: "DELETE",
-          headers: as(owner.email),
-        })
-      ).status,
-    ).toBe(200)
-    expect((await login.callback()).status).toBe(403)
-    expect(f.deleted).toEqual(["login-sandbox-1"])
-    expect(f.calls.at(-1)?.url).toContain("api.ortam.dev")
-    expect(
-      decryptSecret(
-        (await f.meta.getAccount(existing.id))?.secret_enc ?? "",
-        "test-encryption-key",
-      ),
-    ).toBe(secret)
-  })
-
-  it("revoking managed compute ends callbacks but preserves cleanup authority", async () => {
-    const f = await fixture("managed")
-    const login = await f.start()
-    f.workspaceIds.clear()
-    expect(
-      await (
-        await f.app.request("/v1/accounts/login-options", { headers: as(owner.email) })
-      ).json(),
-    ).toEqual({ device_login: false })
-    expect((await login.callback()).status).toBe(403)
-    expect((await f.app.request("/v1/accounts/login", jsonAs(as(owner.email), {}))).status).toBe(
-      503,
-    )
-    await f.app.request(`/v1/accounts/${login.id}/login`, {
-      method: "DELETE",
-      headers: as(owner.email),
-    })
-    expect(f.deleted).toEqual(["login-sandbox-1"])
-  })
-
-  it("legacy Boat attempts still clean up after disconnect and cannot submit credentials", async () => {
-    const f = await fixture("boat")
-    const login = await f.start()
-    const account = await f.meta.getAccount(login.id)
-    const pending = JSON.parse(decryptSecret(account?.secret_enc ?? "", "test-encryption-key"))
-    delete pending.provider
-    delete pending.api_url
-    delete pending.credential_enc
-    await f.meta.updateAccount(login.id, "default", {
-      secret_enc: encryptSecret(JSON.stringify(pending), "test-encryption-key"),
-    })
-    expect(
-      (
-        await f.app.request("/v1/runtime/connection", {
-          method: "DELETE",
-          headers: as(owner.email),
-        })
-      ).status,
-    ).toBe(200)
-    expect(f.deleted).toEqual(["login-sandbox-1"])
-    expect((await login.callback()).status).toBe(403)
-  })
-
-  it("an HTTP-only host does not offer device login or allocate compute", async () => {
-    const f = await fixture("managed", false)
-    expect(
-      await (
-        await f.app.request("/v1/accounts/login-options", { headers: as(owner.email) })
-      ).json(),
-    ).toEqual({ device_login: false })
-    expect((await f.app.request("/v1/accounts/login", jsonAs(as(owner.email), {}))).status).toBe(
-      503,
-    )
-    expect(f.calls).toHaveLength(0)
   })
 })

@@ -43,13 +43,7 @@ import { bail, fail, readJson } from "../lib/http"
 import { creatorLeft, resolveJobCredential } from "../lib/job-accounts"
 import { turnAgent } from "../lib/job-command"
 import { advanceGraph, graphAware } from "../lib/job-graph"
-import {
-  attachSession,
-  machineDepsFrom,
-  machineWakeFor,
-  sessionClaim,
-  sessionTunnelRequest,
-} from "../lib/job-machine"
+import { attachSession, machineDepsFrom, machineWakeFor, sessionClaim } from "../lib/job-machine"
 import { canAskAgent, canManageAgent, canSteerJob, inboxScope } from "../lib/job-policy"
 import {
   answerJob,
@@ -78,7 +72,6 @@ import {
 import { MAX_RUN_CEILING_MS } from "../lib/run-lifecycle"
 import { signWorkToken } from "../lib/run-token"
 import { runtimeFailureReason } from "../lib/runtime-diagnostics"
-import { relaySession } from "../lib/session-transport"
 import { log } from "../log"
 
 // JOBS: the one unit of agent work (lib/jobs.ts). Two audiences:
@@ -137,7 +130,7 @@ const JobResultSchema = z.object({
     .array(
       z.object({
         turn: z.string(),
-        provider: z.enum(["ortam", "boat"]),
+        provider: z.string(),
         sandbox_id: z.string(),
         started_at: z.string(),
         stopped_at: z.string(),
@@ -312,7 +305,7 @@ const JobTurn = z.object({
     skill: z.object({ artifact_id: z.string(), version: z.number() }).nullable(),
     sandbox: z
       .object({
-        provider: z.enum(["boat", "ortam"]),
+        provider: z.string(),
         connection_id: z.string().nullable(),
         account_id: z.string().nullable(),
       })
@@ -541,7 +534,7 @@ export const jobRoutes = (ctx: AppContext) => {
       }
       return true
     }
-    return { job, machine, claim, expiresAt, stillAllowed }
+    return { job, machine, stillAllowed }
   }
 
   // ---- The built-in Derive, asked from a page (lib/page-ask.ts) ---------------------------
@@ -1009,25 +1002,13 @@ export const jobRoutes = (ctx: AppContext) => {
           description: "Where to connect. Attach with `tmux attach -t derive` once connected.",
           content: {
             "application/json": {
-              schema: z.union([
-                z.object({
-                  host: z.string(),
-                  port: z.number(),
-                  user: z.string(),
-                  host_key: z.string().nullable().describe("Pin this in known_hosts."),
-                  tmux_session: z.string(),
-                }),
-                z.object({
-                  transport: z.literal("websocket"),
-                  user: z.literal("ortam"),
-                  host_key: z.string(),
-                  certificate: z.string(),
-                  certificate_expires_at: z.iso.datetime(),
-                  tunnel_path: z.string(),
-                  claim: z.iso.datetime(),
-                  tmux_session: z.string(),
-                }),
-              ]),
+              schema: z.object({
+                host: z.string(),
+                port: z.number(),
+                user: z.string(),
+                host_key: z.string().nullable().describe("Pin this in known_hosts."),
+                tmux_session: z.string(),
+              }),
             },
           },
         },
@@ -1052,17 +1033,6 @@ export const jobRoutes = (ctx: AppContext) => {
         body_md: `${(await meta.getUsers([starter]))[0]?.name ?? "Its starter"} opened a terminal on this session.`,
         meta_json: JSON.stringify({ progress: true, server: true, attached_by: starter }),
       })
-      if (out.transport === "websocket")
-        return c.json({
-          transport: out.transport,
-          user: out.user,
-          host_key: out.host_key,
-          certificate: out.certificate,
-          certificate_expires_at: out.certificate_expires_at,
-          tunnel_path: `/v1/jobs/${access.job.id}/ssh`,
-          claim: access.claim.startedAt,
-          tmux_session: SESSION_TMUX,
-        })
       return c.json({
         host: out.host,
         port: out.port,
@@ -1072,42 +1042,6 @@ export const jobRoutes = (ctx: AppContext) => {
       })
     },
   )
-  app.get("/v1/jobs/:id/ssh", async (c) => {
-    const access = await sessionAccess(c, c.req.param("id"))
-    if (access instanceof Response) return bail(access)
-    if (c.req.header("x-derive-job-claim") !== access.claim.startedAt)
-      return bail(fail(c, 409, "This session changed. Attach again."))
-    if (c.req.header("upgrade")?.toLowerCase() !== "websocket" || c.req.raw.url.includes("?"))
-      return bail(
-        fail(c, 400, "Use an authenticated WebSocket connection without query parameters"),
-      )
-    const transport = deps.sessionTransport
-    if (!transport) return bail(fail(c, 503, "SSH tunnels are not enabled on this server"))
-    if (!(await access.stillAllowed()))
-      return bail(fail(c, 409, "This session changed. Attach again."))
-    const request = await sessionTunnelRequest(access.machine, access.job)
-    if (!request) return bail(fail(c, 409, "This machine has no SSH tunnel"))
-    const upstream = await transport.connect(
-      new Request(request, { signal: AbortSignal.any([request.signal, c.req.raw.signal]) }),
-      c,
-    )
-    const relay = relaySession(upstream, access.stillAllowed, access.expiresAt)
-    const signal = c.req.raw.signal
-    signal.addEventListener("abort", relay.close, { once: true })
-    const unwatch = transport.watchDisconnect?.(c, relay.close)
-    if (signal.aborted) relay.close()
-    try {
-      if (!(await relay.authorize()))
-        return bail(fail(c, 409, "This session changed. Attach again."))
-      return await transport.accept(c, relay.ready, relay.close)
-    } catch (error) {
-      relay.close()
-      throw error
-    } finally {
-      signal.removeEventListener("abort", relay.close)
-      unwatch?.()
-    }
-  })
   personAction(
     "/v1/jobs/{id}/retry",
     "Run a failed or lost job again.",

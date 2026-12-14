@@ -10,14 +10,14 @@ import { StatusPanel } from "@/components/shared/status-panel"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useAuth } from "@/ctx"
-import { agentQuery, workspaceQuery } from "@/lib/queries"
+import { agentQuery, agentRuntimeQuery, workspaceQuery } from "@/lib/queries"
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { useDocumentTitle } from "@/lib/use-document-title"
 import { AgentPages } from "./agent-artifacts"
 import { AgentJobs } from "./agent-jobs"
 import { AgentSettings } from "./agent-settings"
 import { AgentSkill } from "./agent-skill"
-import { cronLabel, isScheduled, nextRun, whenNext, zoneLabel } from "./format"
+import { cronLabel, isScheduled, nextRun, unavailableMachine, whenNext, zoneLabel } from "./format"
 import { NewTaskDialog } from "./new-task-dialog"
 import { Verb } from "./rows"
 import { ShareAgentDialog } from "./share-agent-dialog"
@@ -70,13 +70,14 @@ export function AgentPage() {
   if (q.isPending || !me) return <AgentPending />
   const agent = q.data
   const scheduled = isScheduled(agent.triggers)
+  const unavailable = unavailableMachine(agent)
 
   return (
     <PageShell width="wide" className="flex min-h-full flex-col gap-6 bg-card">
       <PageHeader
         actions={
           <div className="flex items-center gap-1">
-            {scheduled && agent.can_ask && <NewTaskDialog agent={agent} quiet />}
+            {scheduled && !unavailable && agent.can_ask && <NewTaskDialog agent={agent} quiet />}
             <ShareAgentDialog agent={agent} />
           </div>
         }
@@ -100,7 +101,17 @@ export function AgentPage() {
         </div>
       )}
       {!scheduled && !agent.paused && <AgentPages agent={agent} />}
-      {!scheduled && agent.can_ask && <TaskComposer agent={agent} />}
+      {unavailable ? (
+        <p role="status" className="text-sm text-warning">
+          This agent’s cloud machine is unavailable.{" "}
+          <Link to="/agents/new" data-testid="agent-machine-unavailable" className="underline">
+            Create a new agent
+          </Link>{" "}
+          to run tasks.
+        </p>
+      ) : (
+        !scheduled && agent.can_ask && <TaskComposer agent={agent} />
+      )}
       {workspace.isError && (
         <LoadError
           layout="inline"
@@ -168,6 +179,7 @@ export function AgentPage() {
 function ScheduleLine({ agent, trigger }: { agent: AgentDetail; trigger: AgentTrigger }) {
   const navigate = useNavigate()
   const key = useRef(crypto.randomUUID())
+  const runtime = useQuery({ ...agentRuntimeQuery(), enabled: agent.machine === "derive" })
   // Only a schedule can be run by hand, and only one whose subject an ask can carry: an
   // event trigger's instruction assumes the event, a collection or tag subject has no ask.
   const raw = trigger.subject as { kind?: string; id?: string } | null
@@ -202,7 +214,11 @@ function ScheduleLine({ agent, trigger }: { agent: AgentDetail; trigger: AgentTr
       {runnable && agent.can_ask && !agent.paused && (
         <Verb
           testId={`agent-run-now-${trigger.id}`}
-          disabled={run.isPending}
+          disabled={
+            run.isPending ||
+            unavailableMachine(agent) ||
+            (agent.machine === "derive" && !runtime.data?.enabled)
+          }
           onClick={() => run.mutate()}
         >
           {run.isPending ? "Starting…" : "Run now"}

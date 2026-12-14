@@ -24,7 +24,7 @@ import { bail, fail, readJson } from "../lib/http"
 import { machineDepsFrom, replaceIdleSandbox, retireSandbox } from "../lib/job-machine"
 import { agentAccess, agentGrant } from "../lib/job-policy"
 import { agentRepository, cancelJob } from "../lib/jobs"
-import { cloudEnabled, workspaceRuntime } from "../lib/runtime-connection"
+import { cloudEnabled, retiredSandbox } from "../lib/runtime-connection"
 import { previousOccurrence } from "../lib/schedule"
 import { agentArtifactRoutes } from "./agent-artifacts"
 import { agentMemberRoutes } from "./agent-members"
@@ -91,7 +91,7 @@ export const agentRoutes = (ctx: AppContext) => {
             "application/json": {
               schema: z.object({
                 enabled: z.boolean(),
-                provider: z.enum(["ortam", "boat"]).nullable(),
+                provider: z.literal("boat").nullable(),
               }),
             },
           },
@@ -104,7 +104,7 @@ export const agentRoutes = (ctx: AppContext) => {
       const enabled = await cloudEnabled(meta, deps.runtime, org)
       return c.json({
         enabled,
-        provider: deps.runtime ? (await workspaceRuntime(meta, deps.runtime, org)).provider : null,
+        provider: enabled ? ("boat" as const) : null,
       })
     },
   )
@@ -159,12 +159,9 @@ export const agentRoutes = (ctx: AppContext) => {
     extra: {
       instructions_short_id?: string | null
       sources?: AgentSourceJson[]
-      sandboxProvider?: "boat" | "ortam"
     } = {},
   ) => {
     const environment = readEnvironmentBindings(a.environment_json)
-    const sandboxProvider =
-      extra.sandboxProvider ?? (await workspaceRuntime(meta, deps.runtime, a.org_id)).provider
     const sandboxState =
       a.machine === "derive" && deps.runtime && a.sandbox_state_json
         ? JSON.parse(a.sandbox_state_json)
@@ -181,9 +178,9 @@ export const agentRoutes = (ctx: AppContext) => {
       instructions_short_id: extra.instructions_short_id ?? null,
       machine: a.machine,
       runtime:
-        a.machine === "derive" && deps.runtime
+        a.machine === "derive" && deps.runtime && !retiredSandbox(a)
           ? {
-              provider: sandboxState?.provider ?? sandboxProvider,
+              provider: "boat" as const,
               // A fresh agent's tasks each get their own machine. A shared sandbox left from
               // before it went fresh is not what its tasks wait on, so its phase is not shown.
               phase: sandbox.fresh ? null : a.sandbox_phase,
@@ -273,7 +270,7 @@ export const agentRoutes = (ctx: AppContext) => {
       provider: z.enum(["claude-code", "codex"]).describe("Which coding agent runs its jobs."),
       runtime: z
         .object({
-          provider: z.enum(["ortam", "boat"]),
+          provider: z.literal("boat"),
           reason: z.string().nullable().optional(),
           phase: z
             .enum(["creating", "provisioning", "stopping", "ready", "busy", "deleting", "failed"])
@@ -418,12 +415,10 @@ export const agentRoutes = (ctx: AppContext) => {
       const pages = pageIds.length ? await meta.getArtifactsByIds(pageIds).catch(() => []) : []
       const shortOf = new Map(pages.map((p) => [p.id, p.short_id]))
       const sources = await sourcesOf(agents)
-      const sandboxProvider = (await workspaceRuntime(meta, deps.runtime, org)).provider
       return c.json({
         agents: await Promise.all(
           agents.map(async (a) => ({
             ...(await agentJson(a, {
-              sandboxProvider,
               sources: sources.get(a.id),
               instructions_short_id: a.instructions_artifact_id
                 ? (shortOf.get(a.instructions_artifact_id) ?? null)
@@ -854,6 +849,8 @@ export const agentRoutes = (ctx: AppContext) => {
         return bail(
           fail(c, 400, "Connect boat.dev in Settings → Connections before using cloud agents"),
         )
+      if (b.machine && b.machine !== agent.machine && (await openJobs(org, agent.id)).length)
+        return bail(fail(c, 409, "Finish or cancel open tasks before changing machines."))
       // An agent may run on its manager's own account or a shared one, never a teammate's.
       if (b.account_id) {
         const acct = await meta.getAccount(b.account_id)
@@ -1099,6 +1096,21 @@ export const agentRoutes = (ctx: AppContext) => {
       if (!target || !(await managerOf(c, target))) return bail(fail(c, 404, "agent not found"))
       const org = target.org_id
       const id = target.id
+      if (
+        (retiredSandbox(target) &&
+          !(
+            (target.sandbox_phase === "failed" || target.sandbox_phase === null) &&
+            JSON.parse(target.sandbox_state_json ?? "{}").retired_at
+          )) ||
+        (await meta.jobExecution?.hasRetiredMachine(org, id))
+      )
+        return bail(
+          fail(
+            c,
+            409,
+            "This agent has a machine on a retired provider. Ask an operator to confirm cleanup before deleting it.",
+          ),
+        )
       await meta.updateAgent(id, org, { paused_at: new Date().toISOString() })
       await meta.rotateAgentToken(id, org, newId("revoked"))
       for (let open = await openJobs(org, id); open.length; open = await openJobs(org, id)) {

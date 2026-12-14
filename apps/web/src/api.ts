@@ -496,24 +496,8 @@ export type JobStatus = Job["status"]
 export type JobDetail = components["schemas"]["JobDetail"]
 /** A model account: the credential a machine calls a model with. Never the secret. */
 export type ModelAccount = components["schemas"]["ModelAccount"]
-export type NewModelAccount = {
-  provider: ModelAccount["provider"]
-  kind: "oauth" | "api_key" | "login"
-  secret: string
-  name?: string
-  shared: boolean
-}
-/** A device connection. Provider credentials never ride this response. */
-export type AccountLogin = {
-  id: string
-  status: ModelAccount["status"]
-  phase: "starting" | "awaiting" | "checking" | "ready" | "failed"
-  verification_url: string | null
-  user_code: string | null
-  expires_at: string | null
-  message: string | null
-  can_restore: boolean
-}
+export type NewModelAccount =
+  paths["/v1/accounts"]["post"]["requestBody"]["content"]["application/json"]
 
 /** An imported paper, stored as a read-only Context (the papers routes read /v1/contexts).
  *  Generated from the OpenAPI spec. */
@@ -1407,8 +1391,8 @@ export const api = {
     f("/v1/runtime/connection", opts()).then(j) as Promise<
       components["schemas"]["ComputeConnection"]
     >,
-  connectCompute: (api_key: string, provider: "boat" | "ortam") =>
-    f("/v1/runtime/connection", { ...opts({ api_key, provider }), method: "PUT" }).then(j),
+  connectCompute: (api_key: string) =>
+    f("/v1/runtime/connection", { ...opts({ api_key, provider: "boat" }), method: "PUT" }).then(j),
   disconnectCompute: () => f("/v1/runtime/connection", { ...opts(), method: "DELETE" }).then(j),
   configureCompute: (snapshot: string | null) =>
     f("/v1/runtime/connection", { ...opts({ snapshot }), method: "PATCH" }).then(j),
@@ -1418,7 +1402,8 @@ export const api = {
     >,
   createAgent: (
     body: NonNullable<paths["/v1/agents"]["post"]["requestBody"]>["content"]["application/json"],
-  ): Promise<Agent> => f("/v1/agents", opts(body)).then(j),
+  ): Promise<paths["/v1/agents"]["post"]["responses"][201]["content"]["application/json"]> =>
+    f("/v1/agents", opts(body)).then(j),
   // Rotation is a credential event, never an identity event: the old bearer dies at
   // once; id, role, hosting, and attribution are untouched. Token shown only here.
   rotateAgent: (id: string): Promise<Agent & { token: string }> =>
@@ -1534,19 +1519,6 @@ export const api = {
   listAccounts: (): Promise<{ accounts: ModelAccount[] }> => f("/v1/accounts", opts()).then(j),
   addAccount: (body: NewModelAccount): Promise<ModelAccount> =>
     f("/v1/accounts", opts(body)).then(j),
-  accountLoginOptions: (): Promise<{ device_login: boolean }> =>
-    f("/v1/accounts/login-options", opts()).then(j),
-  connectPlan: (body: {
-    account_id?: string
-    name?: string
-    kind?: "login" | "api_key"
-    secret?: string
-    shared?: boolean
-  }): Promise<AccountLogin> => f("/v1/accounts/login", opts(body)).then(j),
-  accountLogin: (id: string): Promise<AccountLogin> =>
-    f(`/v1/accounts/${id}/login`, opts()).then(j),
-  cancelAccountLogin: (id: string): Promise<{ cancelled: boolean }> =>
-    f(`/v1/accounts/${id}/login`, { ...opts(), method: "DELETE" }).then(j),
   /** Rename an account; null (or blank) goes back to the provider's name. */
   renameAccount: (id: string, name: string | null): Promise<ModelAccount> =>
     f(`/v1/accounts/${id}`, { ...opts({ name }), method: "PATCH" }).then(j),
