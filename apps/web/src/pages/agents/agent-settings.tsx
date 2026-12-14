@@ -33,13 +33,14 @@ import {
 import { dayLabel } from "@/lib/time"
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { cn } from "@/lib/utils"
-import { accountLabel, accountStatus, accountUsable } from "../settings/accounts-section"
+import { accountLabel, accountStatus } from "../settings/accounts-section"
 import { PagesField } from "./agent-artifacts"
 import { sourceName, useNoAccount } from "./agent-jobs"
 import { RepositoryField } from "./agent-repository"
 import { RunsOnField } from "./agent-runs-on"
 import { TriggersField } from "./agent-triggers"
 import {
+  accountUsable,
   machineOf,
   modelChoices,
   ownerMachineName,

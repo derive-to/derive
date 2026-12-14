@@ -21,13 +21,8 @@ import { skillBundleBytes } from "@/lib/skill-source"
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { useDocumentTitle } from "@/lib/use-document-title"
 import { AskPanel } from "@/pages/artifact/ask-panel"
-import {
-  AccountDialog,
-  accountLabel,
-  accountStatus,
-  accountUsable,
-} from "../settings/accounts-section"
-import { modelChoices, runnerCommand } from "./format"
+import { AccountDialog, accountLabel, accountStatus } from "../settings/accounts-section"
+import { accountUsable, modelChoices, runnerCommand } from "./format"
 import { Segmented } from "./rows"
 
 // "Coding" is the agent `derive code` looks for: each task gets its own machine, so a person

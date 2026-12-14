@@ -1,4 +1,4 @@
-import type { Agent, AgentTrigger, Job, JobDetail, JobStatus } from "@/api"
+import type { Agent, AgentTrigger, Job, JobDetail, JobStatus, ModelAccount } from "@/api"
 import { API_BASE } from "@/api"
 import type { IconName } from "@/components/icons"
 
@@ -19,6 +19,10 @@ export const firstName = (name: string | null | undefined): string | null =>
 const ONLINE_MS = 120_000
 
 export type MachineMark = { label: string; on: boolean }
+
+export const accountUsable = (account: ModelAccount) =>
+  (account.mine || account.shared) &&
+  (account.status === "ready" || account.status === "not_checked")
 
 export const unavailableMachine = (agent?: Pick<Agent, "machine" | "runtime">) =>
   agent?.machine === "derive" && agent.runtime?.provider !== "boat"

@@ -258,10 +258,6 @@ export function AccountsSection() {
   )
 }
 
-export const accountUsable = (account: ModelAccount) =>
-  (account.mine || account.shared) &&
-  (account.status === "ready" || account.status === "not_checked")
-
 export const accountStatus = (account: ModelAccount) =>
   account.status === "not_checked"
     ? "Access not checked yet"

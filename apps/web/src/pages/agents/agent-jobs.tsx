@@ -25,9 +25,9 @@ import {
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { useJobEvents } from "@/lib/use-job-events"
 import { cn } from "@/lib/utils"
-import { accountUsable } from "../settings/accounts-section"
 import { AgentTaskList } from "./agent-task-list"
 import {
+  accountUsable,
   askedLine,
   detailOf,
   firstLine,
