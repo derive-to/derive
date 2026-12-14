@@ -974,9 +974,10 @@ if (
 
 if (cmd === "runner") {
   const sub = positional.shift()
-  if ("ortam" in flags || "ortam-from" in flags || sub === "prepare") {
+  if ("ortam" in flags || "ortam-from" in flags || sub === "prepare" || sub === "host") {
     try {
-      const { prepare, runOnOrtam } = await import("../src/ortam.js")
+      const { host, prepare, runOnOrtam } = await import("../src/ortam.js")
+      if (sub === "host") await host(flags)
       if (sub === "prepare" && !("ortam-from" in flags)) {
         await prepare(flags.ortam)
         process.exit(0)
@@ -999,6 +1000,7 @@ if (cmd === "runner") {
     (positional[0] ?? flags.token ?? process.env.DERIVE_TOKEN ?? "").startsWith("dkjob_")
   if (!(oneJob || sub === "serve" || sub === "once")) {
     console.error(`usage:
+  derive runner host --workspace <name> --ortam-from <computer>   serve your Ortam agents
   derive runner prepare --ortam <name>   prepare a clean computer for copying
   derive runner serve --agent <id> [--ortam-from <name> | --ortam <name@id>] [--server url] (key in DERIVE_TOKEN or --token-file f) [--cwd dir] [--model m] [--mock]
                       [--no-local-login]  (require the agent's stored model account)

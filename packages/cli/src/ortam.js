@@ -1,6 +1,10 @@
 import { execFileSync, spawn } from "node:child_process"
-import { readFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
+import { configDir, freshToken, resolvePublish } from "./config.js"
 import { RUNNER_PROTOCOL_VERSION } from "./conversation-format.js"
 import { JobClient } from "./job-runner.js"
 
@@ -36,7 +40,7 @@ function ortam(args, input) {
   })
 }
 
-async function start(args, expected) {
+async function receipt(args, expected) {
   let failure
   const output = await ortam([...args, "--json"]).catch((error) => {
     if (!error.output) throw error
@@ -48,7 +52,9 @@ async function start(args, expected) {
   if (!pinPattern.test(pin) || (expected.includes("@") ? pin : name) !== expected)
     throw new Error("Ortam did not confirm the requested computer.")
   if (failure || error)
-    throw new Error(`Startup unconfirmed. Check ortam inspect ${pin} --live before retrying.`)
+    throw new Error(
+      `Ortam operation unconfirmed. Check ortam inspect ${pin} --live before retrying.`,
+    )
   return pin
 }
 
@@ -63,7 +69,7 @@ export async function prepare(name) {
       maxBuffer: 8 * 1024 * 1024,
     },
   )
-  const pin = await start(["up", name, "--new", "--memory", "4096", "--internet"], name)
+  const pin = await receipt(["up", name, "--new", "--memory", "4096", "--internet"], name)
   console.log(`Installing tools on ${pin}`)
   const install = readFileSync(new URL("./ortam-tools.sh", import.meta.url), "utf8")
   await ortam(["exec", pin, "--", "bash", "-ec", install], archive)
@@ -90,7 +96,7 @@ async function bind(client, flags) {
   }
   if (!from) throw new Error("Choose --ortam NAME@ID or --ortam-from NAME.")
   const name = `derive-${agentId}`
-  return start(["fork", from, name], name)
+  return receipt(["fork", from, name], name)
 }
 
 const launch = `set -eu
@@ -104,11 +110,12 @@ async function dispatch(client, computer, job) {
   const { id, started_at, job_token } = job
   if (!id || !started_at || !job_token?.startsWith("dkjob_"))
     throw new Error("Incomplete job assignment.")
+  const reporter = new JobClient({ server: client.cfg.server, token: job_token })
   try {
-    await start(["up", computer], computer)
-    await client.report(job, { status: "progress", protocol_version: RUNNER_PROTOCOL_VERSION })
+    await receipt(["up", computer], computer)
+    await reporter.report(job, { status: "progress", protocol_version: RUNNER_PROTOCOL_VERSION })
   } catch (e) {
-    await client.report(job, {
+    await reporter.report(job, {
       status: "failed",
       body_md: "Could not start the assigned Ortam computer.",
       retryable: false,
@@ -123,7 +130,7 @@ async function dispatch(client, computer, job) {
     )
   } catch (e) {
     if (e.code === 75)
-      await client.report(job, {
+      await reporter.report(job, {
         status: "failed",
         body_md: "The Ortam computer is busy. This job did not start.",
         retryable: false,
@@ -147,18 +154,97 @@ async function dispatch(client, computer, job) {
   return ["succeeded", "needs_you"].includes(state.status) ? 0 : 1
 }
 
+async function pull(client, computer) {
+  const { jobs } = await client.req(`/v1/agents/${client.cfg.agentId}/pull`, {
+    method: "POST",
+    body: { computer, limit: 1 },
+  })
+  return jobs.length ? dispatch(client, computer, jobs[0]) : 0
+}
+
 export async function runOnOrtam(cfg, flags, once) {
   if (cfg.mock) throw new Error("Ortam runs real jobs. Remove --mock.")
   const client = new JobClient(cfg)
   const computer = await bind(client, flags)
   console.log(`${cfg.agentId} on ${computer}`)
   for (;;) {
-    const { jobs } = await client.req(`/v1/agents/${cfg.agentId}/pull`, {
-      method: "POST",
-      body: { computer, limit: 1 },
-    })
-    const code = jobs.length ? await dispatch(client, computer, jobs[0]) : 0
+    const code = await pull(client, computer)
     if (once || code === 2) return code
-    await new Promise((resolve) => setTimeout(resolve, cfg.pollMs))
+    await delay(cfg.pollMs)
+  }
+}
+
+export async function host(flags) {
+  if (flags.mock || process.env.RUNNER_MOCK === "1")
+    throw new Error("Ortam runs real jobs. Remove --mock and RUNNER_MOCK.")
+  const from = flags["ortam-from"]
+  if (!flags.workspace || !from || (!namePattern.test(from) && !pinPattern.test(from)))
+    throw new Error("Use derive runner host --workspace NAME --ortam-from COMPUTER.")
+  const { server, workspaceId, accountId } = resolvePublish(flags)
+  if (!accountId || !workspaceId)
+    throw new Error("Choose a workspace from derive login. Use --account for ambiguous names.")
+  const source = JSON.parse(await ortam(["inspect", from]))
+  const pin = `${source.name}@${source.id}`
+  if (!pinPattern.test(pin) || (from !== source.name && from !== pin) || source.state !== "stopped")
+    throw new Error("Choose a stopped Ortam computer prepared with derive runner prepare.")
+  const active = new Set()
+  const verified = new Set()
+  const scope = createHash("sha256")
+    .update(JSON.stringify([server, workspaceId, accountId]))
+    .digest("hex")
+  const pollMs = Math.max(500, Number(flags.poll) || 5000)
+
+  async function serve(cfg, { id, computer }) {
+    const name = `derive-${id}`
+    if (!/^ag_[a-z0-9]+$/.test(id)) throw new Error("Invalid agent ID.")
+    const pending = join(configDir(), `${scope}-${name}.pending`)
+    if (!computer) {
+      if (existsSync(pending)) computer = readFileSync(pending, "utf8").trim()
+      else {
+        try {
+          computer = await receipt(["save", pin, name], name)
+        } catch (e) {
+          throw new Error(
+            `${e.message} If the copy exists, verify it with ortam inspect ${name} --live before saving NAME@ID to ${pending}.`,
+          )
+        }
+        writeFileSync(pending, computer, { flag: "wx", mode: 0o600 })
+        console.log(`${id} on ${computer}`)
+      }
+    } else if (existsSync(pending)) unlinkSync(pending)
+    if (!pinPattern.test(computer) || !computer.startsWith(`${name}@`))
+      throw new Error("Unexpected Ortam computer.")
+    if (!verified.has(computer)) {
+      await ortam(["inspect", computer])
+      verified.add(computer)
+    }
+    return pull(new JobClient({ ...cfg, agentId: id }), computer)
+  }
+
+  console.log(`Waiting for ${accountId}’s Ortam agents in ${workspaceId} on ${server}`)
+  for (;;) {
+    let token
+    try {
+      token = await freshToken(server, accountId, { requireFresh: true })
+    } catch (error) {
+      console.error("Could not refresh Derive login. Reconnecting.", error.message)
+      await delay(pollMs)
+      continue
+    }
+    if (!token) throw new Error("Run derive login to reconnect this host.")
+    const cfg = { server, workspaceId, token }
+    const { agents } = await new JobClient(cfg).req("/v1/ortam/agents").catch((error) => {
+      if (error.status && error.status < 500 && error.status !== 429) throw error
+      console.error("Could not reach Derive. Reconnecting.", error.message)
+      return { agents: [] }
+    })
+    for (const agent of agents) {
+      if (active.has(agent.id)) continue
+      active.add(agent.id)
+      serve(cfg, agent)
+        .catch((e) => console.error(`${agent.id}: ${e.message}`))
+        .finally(() => active.delete(agent.id))
+    }
+    await delay(pollMs)
   }
 }

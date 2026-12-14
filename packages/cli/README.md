@@ -68,8 +68,7 @@ the packaged skills without replacing your MCP configuration.
 
 ## Run an agent on this machine
 
-An agent whose machine is `owner` works on a computer you choose. Its page in Derive, and the
-MCP `agents` tool that creates it, give you the one command to start it:
+For an owner agent with an individual key, start the runner in its working directory.
 
 ```bash
 DERIVE_TOKEN=dk_agt_... npx -y @derive-to/cli runner serve --agent ag_... --server https://derive.to
@@ -79,10 +78,7 @@ The runner polls for the agent's jobs, does each one in `--cwd` (default: the cu
 with the agent's instructions and model account, and reports the result. It renews a long job's
 claim as it works and drops an answer whose claim moved to another runner.
 
-For [Ortam](https://docs.derive.to/agents/run/#run-an-owner-agent-on-ortam), prepare a clean
-computer once with `derive runner prepare --ortam tools`. Add `--ortam-from tools` to the
-host's runner command. Each agent gets its own persistent copy. Leave the host runner
-online to wake the computer for queued jobs.
+For [Ortam](https://docs.derive.to/agents/run/#run-an-owner-agent-on-ortam), use the setup in **Settings → Machines**. Run `derive login` and `derive runner prepare --ortam tools` once. Leave `derive runner host --workspace Lab --ortam-from tools` running with your workspace in place of Lab. Each Ortam agent you create gets its own persistent computer and wakes for work.
 
 A task asked with a repository (`derive run <agent> "…" --repo owner/name[@ref]`) checks it out
 with a short-lived token from the agent's GitHub connection. On a box shared by many tasks, one

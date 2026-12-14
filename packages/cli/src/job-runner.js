@@ -91,6 +91,7 @@ export class JobClient {
 
   async req(path, { method = "GET", body, claim } = {}) {
     const headers = { authorization: `Bearer ${this.cfg.token}` }
+    if (this.cfg.workspaceId) headers["x-derive-workspace"] = this.cfg.workspaceId
     if (body !== undefined) headers["content-type"] = "application/json"
     if (claim) headers["x-derive-claim"] = claim
     const res = await this.fetch(`${this.cfg.server}${path}`, {
