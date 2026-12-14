@@ -1,6 +1,7 @@
 import type { Agent, AgentTrigger, Job, JobDetail, JobStatus, ModelAccount } from "@/api"
 import { API_BASE } from "@/api"
 import type { IconName } from "@/components/icons"
+import { ownerMachineKey } from "@/lib/stuck-jobs"
 
 export { MACHINE_DOWN_MS, machineDown, stuckJobs } from "@/lib/stuck-jobs"
 
@@ -27,19 +28,11 @@ export const accountUsable = (account: ModelAccount) =>
 export const unavailableMachine = (agent?: Pick<Agent, "machine" | "runtime">) =>
   agent?.machine === "derive" && agent.runtime?.provider !== "boat"
 
-/** Where an agent's jobs run, in words, and whether that machine is answering. */
-export function machineOf(
-  agent: Pick<Agent, "machine" | "seen_at" | "created_by" | "runtime">,
-  names: Map<string, string>,
-): MachineMark {
-  if (unavailableMachine(agent)) return { label: "Unavailable", on: false }
-  if (agent.machine === "derive") return { label: "boat.dev", on: true }
-  if (!agent.seen_at) return { label: "No machine", on: false }
-  const owner = firstName(agent.created_by ? names.get(agent.created_by) : null)
-  const label = owner ? `${owner}'s machine` : "Owner's machine"
-  const on = Date.now() - new Date(agent.seen_at).getTime() < ONLINE_MS
-  return on ? { label, on } : { label: `${label}, off`, on }
-}
+export const runnerRecent = (seenAt: string | null, now: number = Date.now()) =>
+  !!seenAt && now - new Date(seenAt).getTime() < ONLINE_MS
+
+export const isOrtamPin = (computer: string) =>
+  /^[a-z0-9_][a-z0-9_.-]{0,127}@[a-f0-9]{32}$/.test(computer)
 
 /** The owner-machine label alone, for Settings › Machines. */
 export const ownerMachineName = (userId: string | null, names: Map<string, string>): string => {
@@ -383,25 +376,55 @@ export function askedLine(job: Job): string | null {
   return since ? `Asked ${n} times since ${when(since)}` : `Asked ${n} times`
 }
 
-/** "Your machine" for the viewer's own; "Rob's machine" for a teammate's. */
-export const machineName = (
-  owner: string | null,
-  names: Map<string, string>,
-  meId: string | undefined,
-): string => (owner && owner === meId ? "Your machine" : ownerMachineName(owner, names))
+type OwnerMachine = Pick<Agent, "created_by" | "computer">
 
-/** A machine's state in words: "On", "Off since Sep 30", "Never connected". */
-export const machineState = (seenAt: string | null, now: number = Date.now()): string => {
-  if (!seenAt) return "Never connected"
-  return now - new Date(seenAt).getTime() < ONLINE_MS ? "On" : `Off since ${when(seenAt)}`
+export function ortamName(computer: string): string {
+  const [name, id] = computer.split("@")
+  return isOrtamPin(computer) ? `Ortam · ${name}@${id?.slice(0, 8)}` : "Ortam"
 }
 
-export type MachineGroup<A extends Agent = Agent> = {
-  /** The creator whose machine runs these agents; null when the creator left. */
-  owner: string | null
+export function machineName(
+  { created_by, computer }: OwnerMachine,
+  names: Map<string, string>,
+  meId?: string,
+): string {
+  if (created_by === meId) return computer ? ortamName(computer) : "Your machine"
+  const owner = ownerMachineName(created_by, names)
+  return computer ? `${ortamName(computer)} · ${owner}` : owner
+}
+
+export const machineState = (seenAt: string | null): string => {
+  if (!seenAt) return "Never connected"
+  return runnerRecent(seenAt) ? "On" : `Last seen ${when(seenAt)}`
+}
+
+export type MachineGroup<A extends Agent = Agent> = OwnerMachine & {
+  key: string
   agents: A[]
-  /** The machine's freshest check-in across its agents. */
   seenAt: string | null
+}
+
+export function ownerMachines<A extends Agent>(agents: A[]): MachineGroup<A>[] {
+  const groups = new Map<string, MachineGroup<A>>()
+  for (const agent of agents) {
+    if (agent.machine !== "owner") continue
+    const key = ownerMachineKey(agent)
+    let group = groups.get(key)
+    if (!group) {
+      group = {
+        key,
+        created_by: agent.created_by,
+        computer: agent.computer,
+        agents: [],
+        seenAt: null,
+      }
+      groups.set(key, group)
+    }
+    group.agents.push(agent)
+    if (agent.seen_at && (!group.seenAt || agent.seen_at > group.seenAt))
+      group.seenAt = agent.seen_at
+  }
+  return [...groups.values()]
 }
 
 /** The Agents home, grouped by where agents run. Needs-you rows are per JOB (each one is a
@@ -445,22 +468,11 @@ export function groupAgents<A extends Agent>(
   const byRecent = (x: A, y: A) => recent(y).localeCompare(recent(x))
   const derive = agents.filter((a) => a.machine === "derive").sort(byRecent)
   const notSetUp = agents.filter((a) => a.machine === "owner" && !a.seen_at).sort(byRecent)
-  const byOwner = new Map<string | null, A[]>()
-  for (const a of agents)
-    if (a.machine === "owner" && a.seen_at)
-      byOwner.set(a.created_by, [...(byOwner.get(a.created_by) ?? []), a])
-  const machines: MachineGroup<A>[] = [...byOwner]
-    .map(([owner, list]) => ({
-      owner,
-      agents: list.sort(byRecent),
-      seenAt: list.reduce<string | null>(
-        (best, a) => (a.seen_at && (!best || a.seen_at > best) ? a.seen_at : best),
-        null,
-      ),
-    }))
-    .sort((x, y) =>
-      x.owner === meId ? -1 : y.owner === meId ? 1 : (y.seenAt ?? "").localeCompare(x.seenAt ?? ""),
-    )
+  const machines = ownerMachines(agents.filter((a) => a.seen_at).sort(byRecent)).sort(
+    (x, y) =>
+      Number(y.created_by === meId) - Number(x.created_by === meId) ||
+      (y.seenAt ?? "").localeCompare(x.seenAt ?? ""),
+  )
   return { needs, derive, machines, notSetUp, lastWorked, running, waiting }
 }
 
@@ -521,10 +533,10 @@ export function detailOf(
   if (job.status === "queued" && agent.runtime?.phase === "failed")
     return "Sandbox setup did not finish. Derive will try again."
   if (job.status === "queued" && agent.paused) return "Resume this agent in Settings to start"
-  if (job.status === "queued" && agent.machine === "owner" && !machineOf(agent, names).on) {
-    const machine = machineName(agent.created_by, names, meId).replace(/^Your/, "your")
+  if (job.status === "queued" && agent.machine === "owner" && !runnerRecent(agent.seen_at)) {
+    const machine = machineName(agent, names, meId).replace(/^Your/, "your")
     return agent.seen_at
-      ? `Waiting for ${machine}, off since ${when(agent.seen_at)}`
+      ? `Waiting for ${machine}, last seen ${when(agent.seen_at)}`
       : `Waiting for ${machine}, never connected`
   }
   if (job.status === "queued") return "Waiting for its turn"

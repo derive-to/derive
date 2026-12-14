@@ -34,7 +34,7 @@ import {
   isScheduled,
   JOB_ICON,
   machineName,
-  machineOf,
+  runnerRecent,
   took,
   unavailableMachine,
   when,
@@ -51,7 +51,7 @@ const first = (name: string | undefined) => name?.trim().split(/\s+/)[0] || unde
 /** The one line that says why this agent's jobs will not start, or null when they will.
  *  `noAccount` is true only when the viewer can see that no model account would resolve. */
 export function warningFor(
-  agent: Pick<Agent, "paused" | "machine" | "seen_at" | "created_by">,
+  agent: Pick<Agent, "paused" | "machine" | "seen_at" | "created_by" | "computer">,
   names: Map<string, string>,
   noAccount = false,
   broken: string[] = [],
@@ -59,20 +59,20 @@ export function warningFor(
 ): string | null {
   if (agent.paused) return "This agent is paused. New tasks wait until you resume it in Settings."
   if (broken.length) return `${broken.join(", ")} needs to reconnect. Open Sources in Settings.`
-  // Only a Derive machine needs a stored account; a runner on someone's own machine falls back
-  // to the login on that machine.
+  if (noAccount && agent.computer)
+    return "Connect a model account in Settings to start Ortam tasks."
   if (noAccount && agent.machine === "derive")
     return "Connect a model account in Settings to start cloud tasks."
   if (agent.machine === "derive") return null
-  const machine = machineName(agent.created_by, names, meId)
+  const machine = machineName(agent, names, meId)
   if (!agent.seen_at) return `${machine} has never connected. Tasks wait until it does.`
-  if (machineOf(agent, names).on) return null
-  return `${machine} has been off since ${when(agent.seen_at)}. Tasks wait until it is back.`
+  if (runnerRecent(agent.seen_at)) return null
+  return `${machine} last checked in ${when(agent.seen_at)}.`
 }
 
 /** The machine's owner can fix a waiting task in one command; point them at it. */
 const canStartRunner = (agent: Pick<Agent, "machine" | "seen_at" | "created_by">, meId: string) =>
-  agent.machine === "owner" && agent.created_by === meId && !machineOf(agent, new Map()).on
+  agent.machine === "owner" && agent.created_by === meId && !runnerRecent(agent.seen_at)
 
 // The Tasks tab: what would stop the agent, any question waiting on a person, then every
 // task it has taken, newest first, one line each. The list's shape follows the agent's:
@@ -106,10 +106,20 @@ export function AgentJobs({
     <div className="flex flex-col gap-6">
       {warning && (
         <p data-testid="agent-warning" role="status" className="text-sm text-warning">
-          {warning}
-          {!agent.paused && canStartRunner(agent, meId) && (
-            <>
-              {" "}
+          {warning}{" "}
+          {!agent.paused &&
+            canStartRunner(agent, meId) &&
+            (agent.computer ? (
+              <Link
+                to="/agents/$id"
+                params={{ id: agent.id }}
+                search={{ tab: "settings" }}
+                data-testid="agent-start-runner"
+                className="font-medium underline"
+              >
+                Check runner settings.
+              </Link>
+            ) : (
               <Link
                 to="/settings/$section"
                 params={{ section: "machines" }}
@@ -118,8 +128,7 @@ export function AgentJobs({
               >
                 Start it from Settings.
               </Link>
-            </>
-          )}
+            ))}
         </p>
       )}
       {!usage &&
@@ -388,7 +397,10 @@ export function NeedsRow({
  *  Only its creator can: the fallback is the creator's own account, then a shared one, and
  *  nobody else sees the creator's accounts. */
 export function useNoAccount(agent: AgentDetail, meId: string): boolean {
-  const mine = agent.machine === "derive" && !agent.account_id && agent.created_by === meId
+  const mine =
+    (agent.machine === "derive" || !!agent.computer) &&
+    !agent.account_id &&
+    agent.created_by === meId
   const accounts = useQuery({ ...accountsQuery(), enabled: mine })
   if (!mine || !accounts.data) return false
   return !accounts.data.some(

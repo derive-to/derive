@@ -11,7 +11,7 @@ import { useApiMutation } from "@/lib/use-api-mutation"
 import { useDocumentTitle } from "@/lib/use-document-title"
 import { useJobEvents } from "@/lib/use-job-events"
 import { NeedsRow, useCanSteer } from "./agents/agent-jobs"
-import { firstLine, machineName, when } from "./agents/format"
+import { firstLine, machineName, ortamName, when } from "./agents/format"
 import { Group, Meta, RowLine, rowClass, Time, Verb } from "./agents/rows"
 import { AgentRowsSkeleton } from "./agents/skeleton"
 import { useMemberNames } from "./agents/use-member-names"
@@ -156,6 +156,8 @@ function StuckOnMyMachine({
   owner: string
   rows: { agent: Agent; jobs: Job[] }[]
 }) {
+  const computer = rows[0]?.agent.computer
+  const machine = computer ? ortamName(computer) : "your machine"
   const jobs = rows.flatMap((r) => r.jobs)
   const seen = rows.reduce<string | null>(
     (best, r) => (r.agent.seen_at && (!best || r.agent.seen_at > best) ? r.agent.seen_at : best),
@@ -176,7 +178,7 @@ function StuckOnMyMachine({
       <RowLine
         icon="job-queued"
         tone="warning"
-        title={`${jobs.length === 1 ? "1 task is" : `${jobs.length} tasks are`} waiting for your machine. Its runner has ${seen ? `been off since ${when(seen)}` : "never connected"}.`}
+        title={`${jobs.length === 1 ? "1 task is" : `${jobs.length} tasks are`} waiting for ${machine}. Its runner ${seen ? `last checked in ${when(seen)}` : "has never connected"}.`}
         detail={rows.map((r) => `${r.agent.name}: ${r.jobs.length}`).join(" · ")}
       />
       <Meta>
@@ -218,14 +220,14 @@ function StuckElsewhere({
     mutationFn: () => api.cancelJob(job.id),
     invalidate: [["jobs"]],
   })
-  const machine = machineName(agent.created_by, names, meId)
+  const machine = machineName(agent, names, meId)
   const whose = job.asked_by === meId ? "your task" : "a task"
   return (
     <div data-testid={`inbox-stuck-job-${job.id}`} className={rowClass()}>
       <RowLine
         icon="job-queued"
         tone="warning"
-        title={`${agent.name} has not started ${whose}. ${machine} has ${agent.seen_at ? `been off since ${when(agent.seen_at)}` : "never connected"}.`}
+        title={`${agent.name} has not started ${whose}. ${machine} ${agent.seen_at ? `last checked in ${when(agent.seen_at)}` : "has never connected"}.`}
         detail={firstLine(job.instruction)}
       />
       <Meta>

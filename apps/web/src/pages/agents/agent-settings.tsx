@@ -41,10 +41,11 @@ import { RunsOnField } from "./agent-runs-on"
 import { TriggersField } from "./agent-triggers"
 import {
   accountUsable,
-  machineOf,
+  isOrtamPin,
   modelChoices,
   ownerMachineName,
   runnerCommand,
+  runnerRecent,
   unavailableMachine,
   when,
 } from "./format"
@@ -126,8 +127,16 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
             {agent.machine === "owner" && (
               <Sub>
                 {agent.seen_at
-                  ? `${machineOf(agent, names).on ? "Connected" : "Last seen"} ${when(agent.seen_at)}`
+                  ? `${runnerRecent(agent.seen_at) ? "Connected" : "Last seen"} ${when(agent.seen_at)}`
                   : "Not connected yet"}
+              </Sub>
+            )}
+            {agent.machine === "owner" && agent.computer && isOrtamPin(agent.computer) && (
+              <Sub>
+                From the host, open a shell in this computer with{" "}
+                <code className="break-all" data-testid="agent-ortam-shell">
+                  ortam exec {agent.computer}
+                </code>
               </Sub>
             )}
             {agent.machine === "derive" && (
@@ -477,7 +486,9 @@ function AccountField({
       {!agent.account_id && (
         <Sub>
           {agent.machine === "owner"
-            ? "Default: the creator’s account, then the workspace’s shared account, then the login on the machine."
+            ? agent.computer
+              ? "Uses the creator’s account, then the workspace’s shared account. Ortam needs a saved account."
+              : "Default: the creator’s account, then the workspace’s shared account, then the login on the machine."
             : "Default: the asker’s account, then the workspace’s shared account."}
         </Sub>
       )}
@@ -998,33 +1009,37 @@ function EnvironmentField({
 
 function KeyField({ agent, canReplace }: { agent: AgentDetail; canReplace: boolean }) {
   const [confirming, setConfirming] = useState(false)
-  const [key, setKey] = useState<string | null>(null)
+  const [command, setCommand] = useState<string | null>(null)
   const rotate = useApiMutation({
     mutationFn: () => api.rotateAgent(agent.id),
     invalidate: [["agents"]],
-    onSuccess: (r) => setKey(r.token),
+    onSuccess: (r) => {
+      const computer = r.computer ?? agent.computer
+      const runner = runnerCommand(agent.id, r.token)
+      setCommand(computer && isOrtamPin(computer) ? `${runner} --ortam ${computer}` : runner)
+    },
   })
   return (
     <Field
       label="Runner key"
       action={
         canReplace &&
-        !key && (
+        !command && (
           <Verb testId="agent-key-replace" onClick={() => setConfirming(true)}>
             Replace
           </Verb>
         )
       }
     >
-      {key ? (
+      {command ? (
         <SecretReveal
           title="The new key, in its runner command. Shown once."
-          secret={runnerCommand(agent.id, key)}
+          secret={command}
           copySuccess="Runner command copied"
           copyTestId="agent-key-copy"
           doneTestId="agent-key-done"
           secretTestId="agent-key-secret"
-          onDone={() => setKey(null)}
+          onDone={() => setCommand(null)}
         />
       ) : (
         <>

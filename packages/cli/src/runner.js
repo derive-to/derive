@@ -352,7 +352,7 @@ async function runStructured(provider, opts) {
   spend(r)
   let parsed = parse(r.resultText)
 
-  if (!parsed.value && provider.retryable(r)) {
+  if (!parsed.value && provider.retryable(r) && (!opts.requireSessionForRetry || r.sessionId)) {
     if (opts.signal?.aborted)
       return { ok: false, error: "This turn was stopped.", retryable: false }
     const sid = r.sessionId

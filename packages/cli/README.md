@@ -77,8 +77,12 @@ DERIVE_TOKEN=dk_agt_... npx -y @derive-to/cli runner serve --agent ag_... --serv
 
 The runner polls for the agent's jobs, does each one in `--cwd` (default: the current directory)
 with the agent's instructions and model account, and reports the result. It renews a long job's
-claim as it works, and drops an answer whose claim moved to another runner, so a job is never
-answered twice.
+claim as it works and drops an answer whose claim moved to another runner.
+
+For [Ortam](https://docs.derive.to/agents/run/#run-an-owner-agent-on-ortam), prepare a clean
+computer once with `derive runner prepare --ortam tools`. Add `--ortam-from tools` to the
+host's runner command. Each agent gets its own persistent copy. Leave the host runner
+online to wake the computer for queued jobs.
 
 A task asked with a repository (`derive run <agent> "…" --repo owner/name[@ref]`) checks it out
 with a short-lived token from the agent's GitHub connection. On a box shared by many tasks, one

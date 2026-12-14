@@ -4,10 +4,11 @@ import type { Agent } from "@/api"
 import { LoadError } from "@/components/shared/load-error"
 import { agentsQuery } from "@/lib/queries"
 import {
-  machineOf,
-  ownerMachineName,
+  machineName,
+  ownerMachines,
   rosterOf,
   runnerCommand,
+  runnerRecent,
   unavailableMachine,
   when,
 } from "@/pages/agents/format"
@@ -16,11 +17,8 @@ import { AgentRowsSkeleton } from "@/pages/agents/skeleton"
 import { useMemberNames } from "@/pages/agents/use-member-names"
 import { SettingsSection } from "./settings-section"
 
-// Settings › Machines: where the workspace's agents run. One row per person whose own
-// machine runs agents, then Derive when any agent runs there. Derived from the agents
-// themselves; a machine is not a thing you create here.
 export function MachinesSection() {
-  const agents = useQuery(agentsQuery())
+  const agents = useQuery({ ...agentsQuery(), staleTime: 0 })
   const names = useMemberNames()
   return (
     <SettingsSection title="Machines">
@@ -40,45 +38,29 @@ export function MachinesSection() {
 }
 
 function Machines({ agents, names }: { agents: Agent[]; names: Map<string, string> }) {
-  const byOwner = new Map<string, Agent[]>()
-  for (const a of agents)
-    if (a.machine === "owner") {
-      const key = a.created_by ?? ""
-      byOwner.set(key, [...(byOwner.get(key) ?? []), a])
-    }
+  const machines = ownerMachines(agents)
   const onDerive = agents.filter((a) => a.machine === "derive")
   return (
     <div className="flex flex-col gap-4">
-      {byOwner.size + onDerive.length > 0 && (
+      {machines.length + onDerive.length > 0 && (
         <Group testId="machines">
-          {[...byOwner].map(([owner, list]) => {
-            // The machine's freshest check-in across the agents it runs.
-            const seen = list.reduce<Agent | null>(
-              (best, a) => (a.seen_at && (!best?.seen_at || a.seen_at > best.seen_at) ? a : best),
-              null,
-            )
-            return (
-              <div key={owner} data-testid={`machine-${owner || "unknown"}`} className={rowClass()}>
-                <RowLine
-                  icon="machine"
-                  title={ownerMachineName(owner || null, names)}
-                  detail={<AgentLinks agents={list} />}
+          {machines.map((machine) => (
+            <div key={machine.key} data-testid={`machine-${machine.key}`} className={rowClass()}>
+              <RowLine
+                icon="machine"
+                title={machineName(machine, names)}
+                detail={<AgentLinks agents={machine.agents} />}
+              />
+              <Meta>
+                <Machine
+                  mark={{
+                    on: runnerRecent(machine.seenAt),
+                    label: machine.seenAt ? `Last seen ${when(machine.seenAt)}` : "Never connected",
+                  }}
                 />
-                <Meta>
-                  {seen?.seen_at ? (
-                    <Machine
-                      mark={{
-                        on: machineOf(seen, names).on,
-                        label: `Last seen ${when(seen.seen_at)}`,
-                      }}
-                    />
-                  ) : (
-                    <Machine mark={{ on: false, label: "Never connected" }} />
-                  )}
-                </Meta>
-              </div>
-            )
-          })}
+              </Meta>
+            </div>
+          ))}
           {onDerive.length > 0 && (
             <div data-testid="machine-derive" className={rowClass()}>
               <RowLine icon="cloud" title="Cloud" detail={<AgentLinks agents={onDerive} />} />
@@ -92,6 +74,8 @@ function Machines({ agents, names }: { agents: Agent[]; names: Map<string, strin
       <p className="text-sm text-muted-foreground">
         To run an agent on your own machine, start a runner there. Its key is shown once, when the
         agent is created or the key is replaced on its Settings tab.
+        {machines.some((m) => m.computer) &&
+          " To reconnect Ortam, use the command shown with the replacement key. It includes the computer ID."}
       </p>
       <pre
         data-testid="machines-runner-command"

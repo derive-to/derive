@@ -37,8 +37,7 @@ export function AgentPage() {
   const { tab } = route.useSearch()
   const navigate = route.useNavigate()
   const { me } = useAuth()
-  // Refetched on a timer so seen_at stays fresh and "machine off" is never a stale guess.
-  const q = useQuery({ ...agentQuery(id), refetchInterval: 30_000 })
+  const q = useQuery({ ...agentQuery(id), staleTime: 0, refetchInterval: 30_000 })
   const workspace = useQuery(workspaceQuery())
   const names = useMemberNames()
   useDocumentTitle(q.data?.name ?? "Agent")

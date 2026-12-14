@@ -706,7 +706,7 @@ export async function serveJob(client, job, cfg, deps = {}) {
         localLogin: cfg.localLogin,
       })
       cleanup = cred.cleanup
-      usedAccount = cred.account
+      if (providerName === "codex") usedAccount = cred.account
       home = cred.home ?? null
       if (job.turn?.previous) {
         if (!home)
@@ -771,6 +771,7 @@ export async function serveJob(client, job, cfg, deps = {}) {
             },
           })
         : await run(provider, {
+            requireSessionForRetry: !!cfg.jobId,
             bin: cfg.agentBin ?? provider.binFrom({}, process.env),
             cwd: cfg.cwd,
             model,

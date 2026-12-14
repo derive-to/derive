@@ -125,7 +125,7 @@ DERIVE_TOKEN=dk_agt_... npx -y @derive-to/cli runner serve --agent ag_... --serv
 
 The runner polls Derive for the agent's jobs, does each one in `--cwd` (default: the current
 directory) with the agent's instructions and model, and reports the result. It keeps a
-long job's claim alive while it works, so a job is never answered twice.
+long job's claim alive while it works. If it loses the claim, Derive rejects its answer. Check for changes the job already made before you retry.
 
 | Command | What it does |
 |---|---|
@@ -193,42 +193,36 @@ by the creator.
 
 ### Run an owner agent on Ortam
 
-Give one agent its own persistent computer. Use this setup with the self-hosted
-[Ortam CLI](https://ortam.dev/). Derive treats it like any other owner runner.
+Give each agent its own copy of a computer with the tools installed. The agent can leave files there, you can open a shell, and the next task can pick up where you left off.
 
-Choose **Your machine** (`owner`) in Derive and connect a model account.
-Save just the agent key in a private file outside the repository. From a
-[Derive checkout](https://github.com/derive-to/derive), with your Ortam CLI configured,
-use a new computer name:
+On a host with [Ortam](https://ortam.dev/) 0.19.0 and Derive CLI 0.8.14 or later, prepare one clean computer. Use a fresh name.
 
 ```bash
-ortam up analyst --internet --memory 4096
-./deploy/ortam-runner.sh analyst < ~/.config/derive/analyst.key
+derive runner prepare --ortam tools
 ```
 
-For a self-hosted Derive server, set `DERIVE_SERVER` to its HTTPS origin before running
-the installer. The installer checks which agent owns the key, installs Git, Node, Derive,
-Claude Code and Codex, then starts a user service. It can pick up queued work immediately.
+This installs Git, Node, Derive, Claude Code and Codex, then stops the computer. Each copy inherits internet access and 4 GiB of RAM. Keep the original free of personal files and logins.
 
-Start a task without a repository. Ask the agent to write `hello.txt` in its working
-directory. When the task finishes, read the file and check the service:
+In **New agent**, select **Your machine**, check **Run in an Ortam computer** and choose a saved model account. Run the command Derive gives you on the host. To keep the agent key out of shell history, save it in a private file and use:
 
 ```bash
-ortam exec analyst -- cat work/hello.txt
-ortam exec analyst -- journalctl --user -u derive-runner -n 20 --no-pager
+derive runner serve --agent ag_... --ortam-from tools --token-file ~/.config/derive/analyst.key
 ```
 
-The runner starts at boot. Rerunning the installer with the same key keeps the service running.
+The first run forks `tools` and prints the copy's `NAME@ID`. Derive remembers that exact computer. Restarting the command reconnects to it, even if you prepare a new base later. Reusing the name of a deleted computer won't reconnect it. Create a new agent to switch computers.
 
-Pause the agent and wait for active jobs to finish before you stop or suspend the computer
-or rotate the key. If progress reports stop, Derive can retry a running job or mark it lost.
+Leave the command running on the host. It checks the queue and wakes the computer when work arrives. Only a single job's key goes into the computer. Ask the agent to write `hello.txt` without choosing a repository. Once it finishes, substitute the printed `NAME@ID` below.
 
-- **Stop or suspend.** Queued jobs wait. Run `ortam up analyst`, then resume the agent in Derive.
-- **Rotate the key.** Rotate it in Derive, rerun the installer with the new key, then resume the agent.
+```bash
+ortam read NAME@ID work/hello.txt
+ortam exec NAME@ID
+```
 
-Use a dedicated computer for trusted work. Jobs run as the user who owns the key file.
-A fork or save also copies that key. Keep the computer private and rotate the key before
-retiring it. Interactive `derive code` sessions still require a Derive machine.
+To free memory, pause the agent, wait for the job to finish, run `ortam suspend NAME@ID`, then resume the agent in Derive. The computer stays asleep until the next task. Derive never suspends it automatically.
+
+If setup loses the fork reply, use `ortam inspect NAME@ID --live` to check the copy. Once you confirm it belongs to this agent, replace `--ortam-from tools` with `--ortam NAME@ID`. If a job loses its reply, check the task and its files before trying again. An external action may already have happened.
+
+Use one private computer per agent for trusted work. Files and background processes can outlive a task. Interactive `derive code` sessions still require a Derive machine.
 
 ### Keep a runner running
 

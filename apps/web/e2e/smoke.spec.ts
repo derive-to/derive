@@ -898,6 +898,57 @@ test("New agent uses an owner runner and a saved Codex plan without cloud comput
   expect(calls.every((path) => path === "/v1/accounts")).toBeTruthy()
 })
 
+test("Ortam requires a saved account and reconnects to the same owner computer", async ({
+  owner,
+}) => {
+  await owner.goto("/agents/new")
+  await owner.getByTestId("new-agent-example-coding").click()
+  await owner.getByTestId("new-agent-ortam").check()
+  await expect(owner.getByTestId("new-agent-go")).toBeDisabled()
+  await expect(owner.getByTestId("new-agent-account")).toHaveValue("")
+  await owner.getByTestId("new-agent-connect-plan").click()
+  await owner.getByTestId("account-kind").click()
+  await owner.getByRole("option", { name: "API key" }).click()
+  await owner.getByTestId("account-secret").fill("fixture only")
+  await owner.getByTestId("account-save").click()
+  await expect(owner.getByTestId("new-agent-account")).toHaveValue(/^acct_/)
+  const created = owner.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/v1/agents" && r.request().method() === "POST",
+  )
+  await owner.getByTestId("new-agent-go").click()
+  const agent = await (await created).json()
+  expect(agent).toMatchObject({ machine: "owner", account_id: expect.stringMatching(/^acct_/) })
+  await expect(owner.getByTestId("new-agent-runner-command")).toHaveText(
+    /^DERIVE_TOKEN=\S+ .*runner serve .* --ortam-from tools$/,
+  )
+  await expect(owner.getByTestId("new-agent-ortam-setup")).toContainText(
+    "derive runner prepare --ortam tools",
+  )
+  await owner.getByTestId("new-agent-runner-done").click()
+  await expect(owner).toHaveURL(new RegExp(`/agents/${agent.id}$`))
+  const computer = `analyst@${"a".repeat(32)}`
+  const pull = await owner.request.post(`/v1/agents/${agent.id}/pull`, {
+    headers: { authorization: `Bearer ${agent.token}` },
+    data: { computer, limit: 1 },
+  })
+  expect(pull.ok(), await pull.text()).toBeTruthy()
+  const local = await makeAgent(owner, { name: "Local" })
+  await pullAs(owner, local)
+  await owner.goto("/agents")
+  const group = owner.getByRole("heading", { name: /Ortam.*analyst/ })
+  await expect(group).toBeVisible()
+  await expect(owner.getByRole("heading", { name: "Your machine", exact: true })).toBeVisible()
+  await owner.getByTestId(`agent-row-${agent.id}`).click()
+  await owner.getByTestId("agent-tab-settings").click()
+  await expect(owner.getByTestId("agent-ortam-shell")).toHaveText(`ortam exec ${computer}`)
+  await owner.getByTestId("agent-key-replace").click()
+  await owner.getByTestId("agent-key-confirm").click()
+  await expect(owner.getByTestId("agent-key-secret")).toContainText(` --ortam ${computer}`)
+  await owner.getByTestId("agent-key-done").click()
+  await owner.goto("/settings/machines")
+  await expect(owner.getByTestId("machines")).toContainText("Ortam · analyst")
+})
+
 test("a failed first task opens the saved agent instead of retrying on a different machine", async ({
   owner,
 }) => {

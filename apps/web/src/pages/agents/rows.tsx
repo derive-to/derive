@@ -16,7 +16,6 @@ export function Group({
 }: {
   /** Omitted where the page title already names the list. */
   label?: string
-  /** The group's state, hard right of its label: "Off since Sep 30". */
   aside?: string
   testId: string
   children: ReactNode
@@ -25,7 +24,7 @@ export function Group({
     <section data-testid={testId} className="flex flex-col">
       {label && (
         <SectionHeading
-          className="mb-3"
+          className="mb-3 wrap-anywhere"
           action={
             aside && (
               <span data-testid={`${testId}-state`} className="text-sm text-muted-foreground">

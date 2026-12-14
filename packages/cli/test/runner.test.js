@@ -179,6 +179,15 @@ ${body}
   const apiError = (status, msg) =>
     `echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":${status},"result":"${msg}","session_id":"sess-abc"}'\nexit 1`
 
+  it("does not repeat a single-job prompt when the provider lost the session", async () => {
+    const fake = fakeClaude(
+      apiError(529, "API Error: 529 Overloaded").replace(',"session_id":"sess-abc"', ""),
+    )
+    const out = await runAgent(claudeCode, { ...opts(fake.bin), requireSessionForRetry: true })
+    expect(out.ok).toBe(false)
+    expect(fake.attempts()).toBe(1)
+  })
+
   it("resumes the session after a transient API error instead of losing the run", async () => {
     // The field failure: `API Error: 529 Overloaded` five minutes into a review.
     const fake = fakeClaude(`
@@ -416,6 +425,111 @@ describe("the runner command", () => {
       expect(out.status, args.join(" ")).toBe(1)
       expect(out.stderr.trim().split("\n"), args.join(" ")).toHaveLength(1)
       expect(out.stderr).toContain("derive runner serve --agent <id>")
+    }
+  })
+
+  it("binds once, wakes the same computer, and requires a confirmed job outcome", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "derive-ortam-"))
+    const ref = `derive-ag_1@${"1".repeat(32)}`
+    const trace = join(dir, "trace")
+    const fake = join(dir, "ortam")
+    writeFileSync(
+      fake,
+      `#!/bin/sh
+set -eu
+test -z "\${DERIVE_TOKEN-}"
+echo "$1 $2" >> "$TRACE"
+case "$1" in
+fork) if test "$MODE" = partial; then echo '{"name":"derive-ag_1","id":"${"1".repeat(32)}","error":"unconfirmed"}'; exit 1; fi
+echo '{"name":"derive-ag_1","id":"${"1".repeat(32)}"}' ;;
+up) test "$2" = "$REF"; echo '{"name":"derive-ag_1","id":"${"1".repeat(32)}"}' ;;
+exec) test "$2" = "$REF"; read -r grant; test "$grant" = dkjob_fixture; if test "$MODE" = busy; then exit 75; fi; echo dispatched >> "$TRACE" ;;
+*) exit 7 ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+    let computer = null
+    let done = true
+    let failure
+    const pulls = []
+    const server = createServer(async (req, res) => {
+      let raw = ""
+      for await (const part of req) raw += part
+      const body = raw ? JSON.parse(raw) : null
+      const job = { id: "job_x", agent_id: "ag_1", started_at: "2026-01-02T03:04:05.000Z" }
+      res.setHeader("content-type", "application/json")
+      if (req.url.startsWith("/v1/agent/inbox"))
+        return res.end(JSON.stringify({ agent: { id: "ag_1", machine: "owner", computer } }))
+      if (req.url.endsWith("/pull")) {
+        pulls.push(body)
+        computer = body.computer
+        return res.end(
+          JSON.stringify({ jobs: computer ? [{ ...job, job_token: "dkjob_fixture" }] : [] }),
+        )
+      }
+      if (req.url.endsWith("/report")) {
+        if (body.status === "failed") failure = body
+        return res.end(JSON.stringify({ job: { ...job, status: failure ? "failed" : "running" } }))
+      }
+      if (req.url === "/v1/jobs/job_x")
+        return res.end(
+          JSON.stringify({ ...job, status: failure ? "failed" : done ? "succeeded" : "running" }),
+        )
+      res.writeHead(404).end()
+    })
+    await new Promise((r) => server.listen(0, "127.0.0.1", r))
+    let errors = ""
+    const once = (mode = "") =>
+      new Promise((resolve) => {
+        const proc = spawn(
+          process.execPath,
+          [
+            bin,
+            "runner",
+            "once",
+            "--agent",
+            "ag_1",
+            "--ortam-from",
+            "tools",
+            "--server",
+            `http://127.0.0.1:${server.address().port}`,
+          ],
+          {
+            env: {
+              PATH: `${dir}:${process.env.PATH}`,
+              HOME: dir,
+              TRACE: trace,
+              MODE: mode,
+              REF: ref,
+              DERIVE_TOKEN: "controller-only",
+            },
+          },
+        )
+        proc.stderr.on("data", (chunk) => {
+          errors += chunk
+        })
+        proc.on("close", resolve)
+      })
+    try {
+      expect(await once()).toBe(0)
+      expect(pulls).toEqual([{ computer: ref, limit: 1 }])
+      done = false
+      expect(await once()).toBe(2)
+      const calls = readFileSync(trace, "utf8")
+      expect(calls.match(/fork tools/g)).toHaveLength(1)
+      expect(calls.match(/dispatched/g)).toHaveLength(2)
+      expect(calls).toContain(`up ${ref}`)
+      expect(await once("busy")).toBe(1)
+      expect(failure).toMatchObject({ retryable: false, body_md: expect.stringMatching(/busy/) })
+      computer = null
+      errors = ""
+      expect(await once("partial")).toBe(1)
+      expect(errors).toContain(`ortam inspect ${ref} --live`)
+      expect(computer).toBeNull()
+    } finally {
+      server.close()
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 
