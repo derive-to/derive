@@ -51,7 +51,7 @@ const first = (name: string | undefined) => name?.trim().split(/\s+/)[0] || unde
 /** The one line that says why this agent's jobs will not start, or null when they will.
  *  `noAccount` is true only when the viewer can see that no model account would resolve. */
 export function warningFor(
-  agent: Pick<Agent, "paused" | "machine" | "seen_at" | "created_by" | "computer">,
+  agent: Pick<Agent, "paused" | "machine" | "seen_at" | "created_by" | "computer" | "ortam_host">,
   names: Map<string, string>,
   noAccount = false,
   broken: string[] = [],
@@ -59,7 +59,7 @@ export function warningFor(
 ): string | null {
   if (agent.paused) return "This agent is paused. New tasks wait until you resume it in Settings."
   if (broken.length) return `${broken.join(", ")} needs to reconnect. Open Sources in Settings.`
-  if (noAccount && agent.computer)
+  if (noAccount && (agent.ortam_host || agent.computer))
     return "Connect a model account in Settings to start Ortam tasks."
   if (noAccount && agent.machine === "derive")
     return "Connect a model account in Settings to start cloud tasks."
@@ -92,6 +92,7 @@ export function AgentJobs({
   useJobEvents()
   const jobs = useInfiniteQuery({ ...agentJobsQuery(agent.id), refetchInterval: 10_000 })
   useQuery({ ...agentQuery(agent.id), refetchInterval: 10_000 })
+  const rows = jobs.data?.pages.flatMap((p) => p.jobs) ?? []
   const warning = warningFor(
     agent,
     names,
@@ -99,7 +100,6 @@ export function AgentJobs({
     agent.can_manage ? brokenSources(agent) : [],
     meId,
   )
-  const rows = jobs.data?.pages.flatMap((p) => p.jobs) ?? []
   const scheduled = isScheduled(agent.triggers)
   const needs = rows.filter((job) => job.status === "needs_you")
   return (
@@ -109,7 +109,7 @@ export function AgentJobs({
           {warning}{" "}
           {!agent.paused &&
             canStartRunner(agent, meId) &&
-            (agent.computer ? (
+            (agent.computer && !agent.ortam_host ? (
               <Link
                 to="/agents/$id"
                 params={{ id: agent.id }}
@@ -126,7 +126,7 @@ export function AgentJobs({
                 data-testid="agent-start-runner"
                 className="font-medium underline"
               >
-                Start it from Settings.
+                {agent.ortam_host ? "Set up your Ortam host." : "Start it from Settings."}
               </Link>
             ))}
         </p>
@@ -398,10 +398,11 @@ export function NeedsRow({
  *  nobody else sees the creator's accounts. */
 export function useNoAccount(agent: AgentDetail, meId: string): boolean {
   const mine =
-    (agent.machine === "derive" || !!agent.computer) &&
+    (agent.machine === "derive" || agent.ortam_host || !!agent.computer) &&
     !agent.account_id &&
     agent.created_by === meId
   const accounts = useQuery({ ...accountsQuery(), enabled: mine })
+  if (agent.ortam_host) return mine
   if (!mine || !accounts.data) return false
   return !accounts.data.some(
     (a) => a.provider === (agent.provider === "codex" ? "codex" : "claude") && accountUsable(a),

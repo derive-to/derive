@@ -70,6 +70,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
   const runtime = useQuery(agentRuntimeQuery())
   const unavailable = unavailableMachine(agent)
   const computer = agent.machine === "owner" ? agent.computer : null
+  const ortam = agent.ortam_host || !!computer
   const noAccount = useNoAccount(agent, me?.id ?? "")
   const update = useApiMutation({
     mutationFn: (patch: AgentPatch) => api.updateAgent(agent.id, patch),
@@ -116,8 +117,8 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
           <Field label="Machine">Unavailable</Field>
         ) : (
           <Field label="Machine">
-            {computer ? (
-              <span className="break-all">{ortamName(computer)}</span>
+            {ortam ? (
+              <span className="break-all">{computer ? ortamName(computer) : "Ortam host"}</span>
             ) : (
               <Segmented
                 testId="agent-machine"
@@ -137,11 +138,21 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
                   : "Not connected yet"}
               </Sub>
             )}
+            {agent.ortam_host && agent.created_by === me?.id && (
+              <Link
+                to="/settings/$section"
+                params={{ section: "machines" }}
+                data-testid="agent-ortam-host"
+                className="text-sm text-muted-foreground underline"
+              >
+                Ortam host setup
+              </Link>
+            )}
             {computer && isOrtamPin(computer) && (
               <Sub>
                 From the host, open a shell in this computer with{" "}
                 <code className="break-all" data-testid="agent-ortam-shell">
-                  ortam exec {computer}
+                  ortam up {computer} &amp;&amp; ortam exec {computer}
                 </code>
               </Sub>
             )}
@@ -152,7 +163,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
                   : "A Boat sandbox that keeps its files between tasks."}
               </Sub>
             )}
-            {!computer && edit && runtime.data && !runtime.data.enabled && (
+            {!ortam && edit && runtime.data && !runtime.data.enabled && (
               <Link
                 to="/settings/$section"
                 params={{ section: "sources" }}
@@ -178,7 +189,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
         )}
         <AccountField agent={agent} edit={edit} onSave={set} />
         <ModelField agent={agent} edit={edit} onSave={set} />
-        {computer ? (
+        {ortam ? (
           <Field label="Run time">
             10 minutes per model run
             <Sub>
@@ -236,7 +247,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
           />
         </Field>
         <RunsOnField agent={agent} edit={edit} meId={me?.id ?? ""} names={names} onSave={set} />
-        {agent.machine === "owner" && (
+        {agent.machine === "owner" && !agent.ortam_host && (
           <KeyField agent={agent} canReplace={edit && isWorkspaceOwner} />
         )}
       </Group>
@@ -480,7 +491,7 @@ function AccountField({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={DEFAULT}>Default</SelectItem>
+            {!agent.ortam_host && <SelectItem value={DEFAULT}>Default</SelectItem>}
             {agent.account_id && !current && (
               <SelectItem value={agent.account_id}>{hidden}</SelectItem>
             )}
@@ -502,7 +513,7 @@ function AccountField({
       {!agent.account_id && (
         <Sub>
           {agent.machine === "owner"
-            ? agent.computer
+            ? agent.ortam_host || agent.computer
               ? "Uses the creator’s account, then the workspace’s shared account. Ortam needs a saved account."
               : "Default: the creator’s account, then the workspace’s shared account, then the login on the machine."
             : "Default: the asker’s account, then the workspace’s shared account."}

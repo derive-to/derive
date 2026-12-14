@@ -157,7 +157,11 @@ function StuckOnMyMachine({
   rows: { agent: Agent; jobs: Job[] }[]
 }) {
   const computer = rows[0]?.agent.computer
-  const machine = computer ? ortamName(computer) : "your machine"
+  const machine = computer
+    ? ortamName(computer)
+    : rows[0]?.agent.ortam_host
+      ? "your Ortam host"
+      : "your machine"
   const jobs = rows.flatMap((r) => r.jobs)
   const seen = rows.reduce<string | null>(
     (best, r) => (r.agent.seen_at && (!best || r.agent.seen_at > best) ? r.agent.seen_at : best),

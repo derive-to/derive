@@ -191,6 +191,7 @@ export function NewAgent() {
           description: brief.trim().slice(0, 280),
           instructions_short_id: page.short_id,
           machine: cloud ? "derive" : "owner",
+          ...(ortam ? { ortam_host: true } : {}),
           provider,
           account_id: chosen?.id ?? null,
           model: model.trim() || null,
@@ -203,8 +204,8 @@ export function NewAgent() {
         try {
           const { token, runner_command, ...agent } = await api.createAgent(input)
           created.current = agent
-          if (runner_command)
-            setRunner(runnerCommand(agent.id, token) + (ortam ? " --ortam-from tools" : ""))
+          if (!ortam && !agent.ortam_host && runner_command && token)
+            setRunner(runnerCommand(agent.id, token))
         } catch (error) {
           // Recover a lost response only for this form's unique skill page.
           const found = (await api.listAgents()).agents.find(
@@ -214,6 +215,8 @@ export function NewAgent() {
           created.current = found
         }
       }
+      if (ortam && !created.current.ortam_host)
+        throw new Error("This server did not register the agent for an Ortam host.")
       // Creation can persist before its schedule response fails. Read before repair,
       // including on retry, so a lost trigger response cannot add another schedule.
       if (schedule) {
@@ -237,7 +240,7 @@ export function NewAgent() {
     },
     invalidate: [["agents"], ["jobs"]],
     onSuccess: (id) => {
-      if (created.current?.machine !== "owner") openAgent(id)
+      if (created.current?.machine !== "owner" || created.current.ortam_host) openAgent(id)
     },
   })
   function openAgent(id: string) {
@@ -253,27 +256,9 @@ export function NewAgent() {
           {create.error && (
             <p role="alert">Agent created. Check its schedule and first task on the agent page.</p>
           )}
-          {ortam && runner && (
-            <p data-testid="new-agent-ortam-setup" className="text-sm text-muted-foreground">
-              On the Ortam host, run <code>derive runner prepare --ortam tools</code> once.{" "}
-              <a
-                href="https://docs.derive.to/agents/run/#run-an-owner-agent-on-ortam"
-                target="_blank"
-                rel="noreferrer"
-                data-testid="new-agent-ortam-guide"
-                className="underline"
-              >
-                Setup guide
-              </a>
-            </p>
-          )}
           {runner ? (
             <SecretReveal
-              title={
-                ortam
-                  ? "Then run this command on the host and keep the terminal open. The private key is shown once."
-                  : "Run this command on your machine. The private key is shown once. For a token file, save only the value after DERIVE_TOKEN=, up to the first space."
-              }
+              title="Run this command on your machine. The private key is shown once. For a token file, save only the value after DERIVE_TOKEN=, up to the first space."
               secret={runner}
               copySuccess="Runner command copied"
               copyTestId="new-agent-runner-copy"
@@ -283,7 +268,7 @@ export function NewAgent() {
             />
           ) : (
             <>
-              {agent.machine === "owner" && (
+              {agent.machine === "owner" && !agent.ortam_host && !ortam && (
                 <p>
                   Agent created. A workspace owner can replace the missing runner key in agent
                   settings.
@@ -415,7 +400,7 @@ export function NewAgent() {
                 </label>
                 <p className="text-muted-foreground">
                   {ortam
-                    ? "Choose a saved model account. After creation, run the command on your Ortam host."
+                    ? "Choose a saved model account. One host runs your agents, each on its own computer. You, workspace owners and people you invite can ask it to work."
                     : "After creation, run the command on your machine. Tasks wait until the runner starts."}
                 </p>
               </>

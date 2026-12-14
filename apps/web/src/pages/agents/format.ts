@@ -376,7 +376,7 @@ export function askedLine(job: Job): string | null {
   return since ? `Asked ${n} times since ${when(since)}` : `Asked ${n} times`
 }
 
-type OwnerMachine = Pick<Agent, "created_by" | "computer">
+type OwnerMachine = Pick<Agent, "created_by" | "computer" | "ortam_host">
 
 export function ortamName(computer: string): string {
   const [name, id] = computer.split("@")
@@ -384,13 +384,14 @@ export function ortamName(computer: string): string {
 }
 
 export function machineName(
-  { created_by, computer }: OwnerMachine,
+  { created_by, computer, ortam_host }: OwnerMachine,
   names: Map<string, string>,
   meId?: string,
 ): string {
-  if (created_by === meId) return computer ? ortamName(computer) : "Your machine"
+  const ortam = computer ? ortamName(computer) : ortam_host ? "Ortam host" : null
+  if (created_by === meId) return ortam ?? "Your machine"
   const owner = ownerMachineName(created_by, names)
-  return computer ? `${ortamName(computer)} · ${owner}` : owner
+  return ortam ? `${ortam} · ${owner}` : owner
 }
 
 export const machineState = (seenAt: string | null): string => {
@@ -415,6 +416,7 @@ export function ownerMachines<A extends Agent>(agents: A[]): MachineGroup<A>[] {
         key,
         created_by: agent.created_by,
         computer: agent.computer,
+        ortam_host: agent.ortam_host,
         agents: [],
         seenAt: null,
       }

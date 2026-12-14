@@ -26,8 +26,10 @@ export const stuckJobs = (jobs: Job[], agents: Agent[], now: number = Date.now()
 /** The list's agents carry `can_manage`; a bare Agent (one agent's page) does not. */
 type Roster = Agent & { can_manage?: boolean }
 
-export const ownerMachineKey = (agent: Pick<Agent, "created_by" | "computer">) =>
-  [agent.created_by ?? "nobody", agent.computer].filter(Boolean).join(":")
+export const ownerMachineKey = (agent: Pick<Agent, "created_by" | "computer" | "ortam_host">) =>
+  [agent.created_by ?? "nobody", agent.computer ?? (agent.ortam_host ? "ortam" : null)]
+    .filter(Boolean)
+    .join(":")
 
 export type StuckRows = {
   /** The viewer's own machines: one row each, holding every agent and task waiting on it. */

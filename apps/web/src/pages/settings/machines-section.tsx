@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import type { Agent } from "@/api"
+import { type Agent, API_BASE } from "@/api"
 import { LoadError } from "@/components/shared/load-error"
-import { agentsQuery } from "@/lib/queries"
+import { useAuth } from "@/ctx"
+import { agentsQuery, workspaceQuery } from "@/lib/queries"
 import {
   machineName,
   ownerMachines,
@@ -38,7 +39,10 @@ export function MachinesSection() {
 }
 
 function Machines({ agents, names }: { agents: Agent[]; names: Map<string, string> }) {
+  const { me } = useAuth()
   const machines = ownerMachines(agents)
+  const host = machines.some((m) => m.ortam_host && m.created_by === me?.id)
+  const runners = machines.filter((m) => !m.ortam_host)
   const onDerive = agents.filter((a) => a.machine === "derive")
   return (
     <div className="flex flex-col gap-4">
@@ -48,7 +52,7 @@ function Machines({ agents, names }: { agents: Agent[]; names: Map<string, strin
             <div key={machine.key} data-testid={`machine-${machine.key}`} className={rowClass()}>
               <RowLine
                 icon="machine"
-                title={machineName(machine, names)}
+                title={machineName(machine, names, me?.id)}
                 detail={<AgentLinks agents={machine.agents} />}
               />
               <Meta>
@@ -71,17 +75,56 @@ function Machines({ agents, names }: { agents: Agent[]; names: Map<string, strin
           )}
         </Group>
       )}
-      <p className="text-sm text-muted-foreground">
-        To run an agent on your own machine, start a runner there. Its key is shown once, when the
-        agent is created or the key is replaced on its Settings tab.
-        {machines.some((m) => m.computer) &&
-          " To reconnect Ortam, use the command shown with the replacement key. It includes the computer ID."}
+      {host && me && <OrtamSetup account={me.id} />}
+      {(runners.length > 0 || !machines.length) && (
+        <>
+          <p className="text-sm text-muted-foreground">
+            To run an agent with its own runner key, use the command shown when you create the agent
+            or replace its key on the Settings tab.
+            {runners.some((m) => m.computer) &&
+              " To reconnect a pinned runner, use the command with its computer ID."}
+          </p>
+          <pre
+            data-testid="machines-runner-command"
+            className="rounded-lg bg-secondary px-3.5 py-3 font-mono text-sm break-all whitespace-pre-wrap text-foreground"
+          >
+            {runnerCommand("<agent id>", "<agent key>")}
+          </pre>
+        </>
+      )}
+    </div>
+  )
+}
+
+function OrtamSetup({ account }: { account: string }) {
+  const workspace = useQuery(workspaceQuery())
+  if (workspace.isError)
+    return (
+      <LoadError
+        title="Couldn’t load Ortam setup."
+        testId="machines-ortam-retry"
+        onRetry={() => void workspace.refetch()}
+      />
+    )
+  if (!workspace.data) return null
+  const { id } = workspace.data
+  const server = new URL(API_BASE || window.location.origin, window.location.origin).origin
+  const quote = (id: string) =>
+    /^[a-zA-Z0-9_-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}'`
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      <h3 className="font-medium">Your Ortam host</h3>
+      <p className="text-muted-foreground">
+        Run these commands on a trusted host for this workspace. Sign in as yourself and prepare
+        tools once. Keep the last command running for all your Ortam agents.
       </p>
       <pre
-        data-testid="machines-runner-command"
-        className="rounded-lg bg-secondary px-3.5 py-3 font-mono text-sm break-all whitespace-pre-wrap text-foreground"
+        data-testid="machines-ortam-command"
+        className="rounded-lg bg-secondary px-3.5 py-3 font-mono break-all whitespace-pre-wrap text-foreground"
       >
-        {runnerCommand("<agent id>", "<agent key>")}
+        {`derive login --server ${server}
+derive runner prepare --ortam tools
+derive runner host --workspace ${quote(id)} --ortam-from tools --account ${quote(account)} --server ${server}`}
       </pre>
     </div>
   )
