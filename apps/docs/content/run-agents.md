@@ -194,6 +194,46 @@ trust with what those secrets reach. Only the creator can turn lending on. While
 workspace owner can still pause the agent or turn lending off, and nothing else changes except
 by the creator.
 
+### Run an owner agent on Ortam
+
+Give one agent its own persistent computer. Use this setup with the self-hosted
+[Ortam CLI](https://ortam.dev/). The Ortam connection under **Settings → Connections**
+uses the older hosted API.
+
+Choose **your own machine** (`owner`) in Derive and connect a model account.
+Save just the agent key in a private file outside the repository. From a
+[Derive checkout](https://github.com/derive-to/derive), with your Ortam CLI configured,
+use a new computer name:
+
+```bash
+ortam up analyst --internet --memory 4096
+./deploy/ortam-runner.sh analyst < ~/.config/derive/analyst.key
+```
+
+For a self-hosted Derive server, set `DERIVE_SERVER` to its HTTPS origin before running
+the installer. The installer checks which agent owns the key, installs Git, Node, Derive,
+Claude Code and Codex, then starts a user service. It can pick up queued work immediately.
+
+Start a task without a repository. Ask the agent to write `hello.txt` in its working
+directory. When the task finishes, read the file and check the service:
+
+```bash
+ortam exec analyst -- cat work/hello.txt
+ortam exec analyst -- journalctl --user -u derive-runner -n 20 --no-pager
+```
+
+The runner starts at boot. Rerunning the installer with the same key keeps the service running.
+
+Pause the agent and wait for active jobs to finish before you stop or suspend the computer
+or rotate the key. If progress reports stop, Derive can retry a running job or mark it lost.
+
+- **Stop or suspend.** Queued jobs wait. Run `ortam up analyst`, then resume the agent in Derive.
+- **Rotate the key.** Rotate it in Derive, rerun the installer with the new key, then resume the agent.
+
+Use a dedicated computer for trusted work. Jobs run as the user who owns the key file.
+A fork or save also copies that key. Keep the computer private and rotate the key before
+retiring it. Interactive `derive code` sessions still require a Derive machine.
+
 ### Keep a runner running
 
 `runner serve` runs in the foreground. To keep it running across logouts and restarts, put it
