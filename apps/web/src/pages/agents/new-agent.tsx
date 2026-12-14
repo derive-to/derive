@@ -420,7 +420,7 @@ export function NewAgent() {
                 </p>
               </>
             )}
-            {runtime.data && !runtime.data.enabled && (
+            {!ortam && runtime.data && !runtime.data.enabled && (
               <p className="text-sm text-muted-foreground">
                 To run in the cloud,{" "}
                 <Link

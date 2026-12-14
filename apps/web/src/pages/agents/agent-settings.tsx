@@ -43,6 +43,7 @@ import {
   accountUsable,
   isOrtamPin,
   modelChoices,
+  ortamName,
   ownerMachineName,
   runnerCommand,
   runnerRecent,
@@ -68,6 +69,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
   const { me } = useAuth()
   const runtime = useQuery(agentRuntimeQuery())
   const unavailable = unavailableMachine(agent)
+  const computer = agent.machine === "owner" ? agent.computer : null
   const noAccount = useNoAccount(agent, me?.id ?? "")
   const update = useApiMutation({
     mutationFn: (patch: AgentPatch) => api.updateAgent(agent.id, patch),
@@ -114,16 +116,20 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
           <Field label="Machine">Unavailable</Field>
         ) : (
           <Field label="Machine">
-            <Segmented
-              testId="agent-machine"
-              value={agent.machine}
-              disabled={!edit}
-              onChange={(v) => set({ machine: v as AgentDetail["machine"] })}
-              options={[
-                { value: "owner", label: ownerMachineName(agent.created_by, names) },
-                { value: "derive", label: "boat.dev", disabled: !runtime.data?.enabled },
-              ]}
-            />
+            {computer ? (
+              <span className="break-all">{ortamName(computer)}</span>
+            ) : (
+              <Segmented
+                testId="agent-machine"
+                value={agent.machine}
+                disabled={!edit}
+                onChange={(v) => set({ machine: v as AgentDetail["machine"] })}
+                options={[
+                  { value: "owner", label: ownerMachineName(agent.created_by, names) },
+                  { value: "derive", label: "boat.dev", disabled: !runtime.data?.enabled },
+                ]}
+              />
+            )}
             {agent.machine === "owner" && (
               <Sub>
                 {agent.seen_at
@@ -131,11 +137,11 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
                   : "Not connected yet"}
               </Sub>
             )}
-            {agent.machine === "owner" && agent.computer && isOrtamPin(agent.computer) && (
+            {computer && isOrtamPin(computer) && (
               <Sub>
                 From the host, open a shell in this computer with{" "}
                 <code className="break-all" data-testid="agent-ortam-shell">
-                  ortam exec {agent.computer}
+                  ortam exec {computer}
                 </code>
               </Sub>
             )}
@@ -146,7 +152,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
                   : "A Boat sandbox that keeps its files between tasks."}
               </Sub>
             )}
-            {edit && runtime.data && !runtime.data.enabled && (
+            {!computer && edit && runtime.data && !runtime.data.enabled && (
               <Link
                 to="/settings/$section"
                 params={{ section: "sources" }}
@@ -172,7 +178,17 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
         )}
         <AccountField agent={agent} edit={edit} onSave={set} />
         <ModelField agent={agent} edit={edit} onSave={set} />
-        <RunBudgetField agent={agent} edit={edit} onSave={set} />
+        {computer ? (
+          <Field label="Run time">
+            10 minutes per model run
+            <Sub>
+              If the runner loses contact, check the task before retrying. Derive won't start it
+              again automatically.
+            </Sub>
+          </Field>
+        ) : (
+          <RunBudgetField agent={agent} edit={edit} onSave={set} />
+        )}
         {agent.provider === "codex" && (
           <Field label="Effort">
             <Segmented
