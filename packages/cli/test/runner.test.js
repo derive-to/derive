@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { createServer } from "node:http"
@@ -672,7 +673,11 @@ describe("cloud sessions", () => {
           },
         ).dir
       const a = checkout("job_a")
+      writeFileSync(join(a, "draft.txt"), "draft")
+      utimesSync(a, 0, 0)
+      writeFileSync(join(a, "draft.txt"), "edited")
       const b = checkout("job_b")
+      expect(readFileSync(join(a, "draft.txt"), "utf8")).toBe("edited")
       // Two tasks at once, two folders: one task's edits never reach the other.
       expect(a).not.toBe(b)
       writeFileSync(join(a, "change.txt"), "task a")
