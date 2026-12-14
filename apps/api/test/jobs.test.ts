@@ -20,7 +20,7 @@ import type { AppDeps } from "../src/context"
 import { purgeUserDataAndSyncSeats } from "../src/lib/account"
 import type { ModelTurn } from "../src/lib/agent-loop"
 import { signCapabilityToken } from "../src/lib/capability-token"
-import { decryptSecret, encryptSecret } from "../src/lib/crypto"
+import { decryptSecret, encryptSecret, sha256 } from "../src/lib/crypto"
 import { advanceGraph, graphAware, graphPass } from "../src/lib/job-graph"
 import {
   advanceMachineJob,
@@ -188,6 +188,126 @@ describe("jobs: ask, pull, report", () => {
       "Nothing due, 93 completed games.",
       "357 orgs had sessions.",
     ])
+  })
+
+  it("pins the first owner computer and hands it only a single live claim", async () => {
+    const { app, meta } = await setup("jobs-computer")
+    const agent = await createAgent(app, { max_concurrency: 2, role: "viewer" })
+    const key = bearer(agent.token)
+    const endpoint = `/v1/agents/${agent.id}/pull`
+    const claim = (computer?: string, limit = 1) =>
+      app.request(endpoint, jsonAs(key, { computer, limit }))
+    const computer = `build-1@${"a".repeat(32)}`
+    const other = `build-1@${"b".repeat(32)}`
+    const first = (await (await ask(app, ed.email, agent.id, "first")).json()) as { id: string }
+    const second = (await (await ask(app, ed.email, agent.id, "next")).json()) as { id: string }
+    expect((await claim("unpinned")).status).toBe(400)
+    expect((await claim(computer, 2)).status).toBe(400)
+    const response = await claim(computer)
+    expect(response.status).toBe(200)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    const body = (await response.json()) as {
+      jobs: { id: string; started_at: string; job_token: string }[]
+    }
+    expect(body).toEqual({
+      jobs: [
+        {
+          id: first.id,
+          started_at: expect.any(String),
+          job_token: expect.stringMatching(/^dkjob_/),
+        },
+      ],
+    })
+    const [job] = body.jobs
+    if (!job) throw new Error("no job claimed")
+    const scoped = bearer(job.job_token)
+    const work = () =>
+      app.request(`/v1/jobs/${job.id}/work?protocol_version=1`, { headers: scoped })
+    expect(await (await work()).json()).toMatchObject({
+      job: { id: first.id, instruction: "first" },
+    })
+    expect((await app.request(endpoint, jsonAs(scoped, { computer }))).ok).toBe(false)
+    expect((await app.request(`/v1/jobs/${second.id}`, { headers: scoped })).ok).toBe(false)
+    expect((await app.request("/v1/agent/inbox", { headers: scoped })).ok).toBe(false)
+    expect(await (await claim(computer)).json()).toEqual({ jobs: [] })
+    expect((await claim(other)).status).toBe(409)
+    expect((await claim()).status).toBe(409)
+    expect((await meta.getJob(second.id))?.status).toBe("queued")
+    expect(await (await app.request("/v1/agent/inbox", { headers: key })).json()).toMatchObject({
+      agent: { computer },
+    })
+    expect(
+      await (await app.request(`/v1/agents/${agent.id}`, { headers: as(owner.email) })).json(),
+    ).toMatchObject({ computer })
+    const started_at = job.started_at
+    expect(
+      (await report(app, agent.token, job.id, { started_at, status: "progress" })).status,
+    ).toBe(200)
+    expect(
+      (await report(app, job.job_token, job.id, { started_at, status: "succeeded" })).status,
+    ).toBe(200)
+    expect((await work()).status).toBe(401)
+    const detail = await app.request(`/v1/jobs/${job.id}`, { headers: key })
+    expect(await detail.json()).toMatchObject({
+      id: first.id,
+      agent_id: agent.id,
+      started_at,
+      status: "succeeded",
+    })
+    expect(await (await claim(computer)).json()).toMatchObject({ jobs: [{ id: second.id }] })
+    await jobTick({ meta }, new Date(Date.now() + 2 * 60 * 60_000))
+    expect(await meta.getJob(second.id)).toMatchObject({ status: "lost", attempt: 0 })
+    expect(await (await claim(computer)).json()).toEqual({ jobs: [] })
+  })
+
+  it("enrolls exactly one computer and refuses enrollment during ordinary work", async () => {
+    const { app } = await setup("jobs-computer-race")
+    const agent = await createAgent(app)
+    const enroll = (name: string) =>
+      app.request(
+        `/v1/agents/${agent.id}/pull`,
+        jsonAs(bearer(agent.token), { computer: `${name}@${"a".repeat(32)}` }),
+      )
+    await ask(app, ed.email, agent.id, "held")
+    const [held] = await pull(app, agent)
+    if (!held) throw new Error("no job pulled")
+    expect((await enroll("runner")).status).toBe(409)
+    await report(app, agent.token, held.id, { started_at: held.started_at, status: "succeeded" })
+    const attempts = await Promise.all([enroll("runner"), enroll("other")])
+    expect(attempts.map((r) => r.status).sort()).toEqual([200, 409])
+    const switched = await app.request(`/v1/agents/${agent.id}`, {
+      ...jsonAs(as(owner.email), { machine: "derive" }),
+      method: "PATCH",
+    })
+    expect(switched.status).toBe(409)
+  })
+
+  it("allows only the registered owner runner to enroll a computer", async () => {
+    const { app, meta } = await setup("jobs-computer-owner")
+    const agent = await createAgent(app)
+    const other = await createAgent(app)
+    const enroll = (token: string) =>
+      app.request(
+        `/v1/agents/${agent.id}/pull`,
+        jsonAs(bearer(token), { computer: `mac@${"a".repeat(32)}` }),
+      )
+    expect((await enroll(other.token)).status).toBe(403)
+    await meta.updateAgent(agent.id, "default", { machine: "derive" })
+    expect((await enroll(agent.token)).status).toBe(403)
+    expect((await meta.getAgent(agent.id))?.computer).toBeNull()
+  })
+
+  it("does not bind or claim when computer dispatch cannot sign the job token", async () => {
+    const { app, meta } = await setup("jobs-computer-key", { encryptionKey: undefined })
+    const agent = await createAgent(app)
+    await ask(app, ed.email, agent.id, "awaiting signer")
+    const res = await app.request(
+      `/v1/agents/${agent.id}/pull`,
+      jsonAs(bearer(agent.token), { computer: `runner@${"a".repeat(32)}` }),
+    )
+    expect(res.status).toBe(503)
+    expect((await meta.getAgent(agent.id))?.computer).toBeNull()
+    expect(await pull(app, agent)).toMatchObject([{ instruction: "awaiting signer" }])
   })
 
   it("an ask says which machine it waits for while that runner is off", async () => {
@@ -2372,6 +2492,65 @@ describe("jobs: which account a job runs with", () => {
       credential: { kind: "login", value: replacement.secret },
     })
     expect(runtimeFetch).not.toHaveBeenCalled()
+  })
+
+  it("marks only the Codex account version used by successful work ready", async () => {
+    const { app, meta } = await setup("jobs-account-ready")
+    const save = async (value: string, account_id?: string) => {
+      const res = await app.request(
+        "/v1/accounts",
+        jsonAs(as(owner.email), {
+          account_id,
+          provider: "codex",
+          kind: "login",
+          secret: JSON.stringify({ tokens: { access_token: value } }),
+        }),
+      )
+      expect(res.status).toBe(201)
+      return (await res.json()) as { id: string }
+    }
+    const account = await save("test-codex-initial")
+    const other = await save("test-codex-other")
+    const agent = await createAgent(app, { provider: "codex", account_id: account.id })
+    const run = async () => {
+      await ask(app, owner.email, agent.id, "run")
+      const [job] = await pull(app, agent)
+      if (!job) throw new Error("no job pulled")
+      const response = await app.request(`/v1/jobs/${job.id}/account`, {
+        headers: { ...bearer(agent.token), "x-derive-claim": job.started_at },
+      })
+      const { account_id, credential_version } = (await response.json()) as {
+        account_id: string
+        credential_version: string
+      }
+      expect(account_id).toBe(account.id)
+      return (status: string, fields = { account_id, credential_version }) =>
+        report(app, agent.token, job.id, { status, started_at: job.started_at, ...fields })
+    }
+
+    const failed = await run()
+    expect((await failed("failed")).status).toBe(200)
+    expect((await meta.getAccount(account.id))?.status).toBe("not_checked")
+    const stale = await run()
+    await save("test-codex-replacement", account.id)
+    expect((await stale("succeeded")).status).toBe(200)
+    expect((await meta.getAccount(account.id))?.status).toBe("not_checked")
+    const wrong = await run()
+    expect(
+      (
+        await wrong("succeeded", {
+          account_id: other.id,
+          credential_version: sha256((await meta.getAccount(other.id))?.secret_enc ?? ""),
+        })
+      ).status,
+    ).toBe(200)
+    expect((await meta.getAccount(other.id))?.status).toBe("not_checked")
+    const current = await run()
+    expect((await current("progress")).status).toBe(200)
+    expect((await meta.getAccount(account.id))?.status).toBe("not_checked")
+    expect((await current("succeeded")).status).toBe(200)
+    expect((await meta.getAccount(account.id))?.status).toBe("ready")
+    expect((await meta.getAccount(other.id))?.status).toBe("not_checked")
   })
 
   it("does not replace a private credential after the account becomes shared during reconnect", async () => {

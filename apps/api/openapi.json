@@ -1905,6 +1905,11 @@
             ],
             "description": "Where its jobs run: the owner's runner or MCP session, or a Derive sandbox."
           },
+          "computer": {
+            "type": "string",
+            "nullable": true,
+            "description": "The computer pinned to this owner runner."
+          },
           "provider": {
             "type": "string",
             "enum": [

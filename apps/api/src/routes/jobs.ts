@@ -1350,12 +1350,88 @@ export const jobRoutes = (ctx: AppContext) => {
     if (agent instanceof Response) return agent
     const b = await readJson(
       c,
-      z.object({ limit: z.number().int().min(1).max(20).optional() }).default({}),
+      z
+        .object({
+          limit: z.number().int().min(1).max(20).optional(),
+          computer: z
+            .string()
+            .regex(/^[a-z0-9_][a-z0-9_.-]{0,127}@[a-f0-9]{32}$/)
+            .optional(),
+        })
+        .default({}),
     )
     if (b instanceof Response) return b
+    if (agent.computer && b.computer !== agent.computer)
+      return fail(c, 409, "This agent is pinned to a different computer.")
+    if (b.computer) {
+      c.header("Cache-Control", "no-store")
+      if (agent.machine !== "owner" || !agent.created_by || (await agentFor(c))?.id !== agent.id)
+        return fail(c, 403, "Use the agent key of an owner runner.")
+      if (b.limit !== undefined && b.limit !== 1)
+        return fail(c, 400, "A computer pulls one job at a time.")
+      if (!deps.encryptionKey) return fail(c, 503, "Job signing is not configured.")
+      const bound = agent.computer
+        ? agent
+        : await meta.bindAgentComputer(agent.id, agent.org_id, b.computer)
+      if (!bound)
+        return fail(c, 409, "Finish running jobs and check this agent's computer before enrolling.")
+      const [job] = await pullJobs(jobDeps, bound, { limit: 1, computer: b.computer })
+      if (!job?.started_at) return c.json({ jobs: [] })
+      const start = Date.parse(job.started_at)
+      const job_token = await signWorkToken(
+        "job",
+        deps.encryptionKey,
+        `${job.id}~${start}~computer`,
+        bound.id,
+        bound.org_id,
+        start + MAX_RUN_CEILING_MS,
+      )
+      return c.json({ jobs: [{ id: job.id, started_at: job.started_at, job_token }] })
+    }
     const jobs = await pullJobs(jobDeps, agent, { limit: b.limit ?? 10 })
     return c.json({ jobs: await payload(agent, jobs) })
   })
+
+  const currentCodexAccount = async (
+    agent: AgentRecord,
+    job: JobRecord,
+    used: { account_id: string; credential_version: string },
+  ) => {
+    const current = await resolveJobCredential(meta, deps.encryptionKey, agent, job, "codex")
+    if (
+      !current.credential ||
+      current.account_id !== used.account_id ||
+      current.credential_version !== used.credential_version
+    )
+      return null
+    const account = await meta.getAccount(used.account_id)
+    if (!account?.secret_enc || sha256(account.secret_enc) !== used.credential_version) return null
+    return { account, credential: current.credential }
+  }
+
+  const confirmCodexAccount = async (
+    agent: AgentRecord,
+    job: JobRecord,
+    used: { account_id: string; credential_version: string; started_at: string },
+  ) => {
+    const turn = await meta.jobExecution?.claimed(job.id, job.org_id, used.started_at)
+    if (turn)
+      agent = {
+        ...turnAgent(agent, JSON.parse(turn.execution_json)),
+        created_by: turn.actor_id ?? agent.created_by,
+      }
+    const current = await currentCodexAccount(agent, job, used)
+    if (current?.account.status !== "not_checked") return
+    const { account } = current
+    await meta.updateAccount(
+      account.id,
+      agent.org_id,
+      { status: "ready" },
+      account.secret_enc,
+      account.user_id,
+      "not_checked",
+    )
+  }
 
   app.post("/v1/jobs/:id/report", async (c) => {
     const held = await meta.getJob(c.req.param("id"))
@@ -1367,6 +1443,11 @@ export const jobRoutes = (ctx: AppContext) => {
       z.object({
         started_at: z.string().nullable(),
         protocol_version: z.literal(RUNNER_PROTOCOL_VERSION).optional(),
+        account_id: z.string().min(1).max(64).optional(),
+        credential_version: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
         turn_id: z.string().max(64).optional(),
         session_id: z.string().max(200).nullish(),
         checkpoint: z
@@ -1415,7 +1496,8 @@ export const jobRoutes = (ctx: AppContext) => {
     // job's workspace: pointing a job at a teammate's page would show it to everyone watching
     // the job, and the next turn would write over it. Runners name it by the short id their
     // publish returned.
-    const { report_short_id, checkpoint, events, ...reportFields } = b
+    const { report_short_id, checkpoint, events, account_id, credential_version, ...reportFields } =
+      b
     if (b.turn_id && b.protocol_version !== RUNNER_PROTOCOL_VERSION)
       return fail(c, 409, "This runner needs an update before it can report cloud turns.")
     if (checkpoint) {
@@ -1458,6 +1540,26 @@ export const jobRoutes = (ctx: AppContext) => {
       out.job.report_artifact_id === report.report_artifact_id
     )
       await meta.setAccess(report.report_artifact_id, "member", "none", "none", null)
+    if (
+      b.status === "succeeded" &&
+      out.job.status === "succeeded" &&
+      held.status === "running" &&
+      b.started_at &&
+      b.started_at === held.started_at &&
+      account_id &&
+      credential_version
+    ) {
+      await confirmCodexAccount(agent, held, {
+        account_id,
+        credential_version,
+        started_at: b.started_at,
+      }).catch((e) =>
+        log.warn("Could not confirm Codex account", {
+          job: held.id,
+          reason: runtimeFailureReason(e),
+        }),
+      )
+    }
     if (b.status !== "progress") await wakeCloud(c, out.job)
     // A graph step settled: move its graph on now rather than at the next tick.
     if (out.job.parent_id && out.job.status !== "running") {
@@ -1566,23 +1668,9 @@ export const jobRoutes = (ctx: AppContext) => {
       }),
     )
     if (b instanceof Response) return b
-    const current = await resolveJobCredential(
-      meta,
-      deps.encryptionKey,
-      held.agent,
-      held.job,
-      "codex",
-    )
-    if (
-      !current.credential ||
-      current.credential.kind !== "login" ||
-      current.account_id !== b.account_id ||
-      current.credential_version !== b.credential_version
-    )
-      return c.json({ refreshed: false })
-    const account = await meta.getAccount(b.account_id)
-    if (!account?.secret_enc || sha256(account.secret_enc) !== b.credential_version)
-      return c.json({ refreshed: false })
+    const current = await currentCodexAccount(held.agent, held.job, b)
+    if (current?.credential.kind !== "login") return c.json({ refreshed: false })
+    const { account } = current
     const login = z.object({
       tokens: z.object({ access_token: z.string().min(8), account_id: z.string().min(1) }),
     })

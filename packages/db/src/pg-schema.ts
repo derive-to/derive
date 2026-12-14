@@ -593,6 +593,7 @@ export const agent = pgTable(
     description: text("description"),
     instructions_artifact_id: text("instructions_artifact_id"),
     machine: text("machine").$type<AgentMachine>().notNull().default("owner"),
+    computer: text("computer"),
     sandbox_id: text("sandbox_id"),
     sandbox_state_json: text("sandbox_state_json"),
     // The Derive machine's lifecycle (lib/job-machine.ts): its phase and a revision that

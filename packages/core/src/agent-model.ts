@@ -480,6 +480,7 @@ export interface AgentModelStore<Agent = unknown> {
   // ---- Agents -------------------------------------------------------------------------
   /** Partial update, org-scoped. Null when the agent is not in this workspace. */
   updateAgent(id: string, orgId: string, patch: AgentPatch): Promise<Agent | null>
+  bindAgentComputer(id: string, orgId: string, computer: string): Promise<Agent | null>
   /** Stamp `seen_at`, the runner's liveness mark. Callers throttle. */
   touchAgentSeen(id: string, at: string): Promise<void>
 
@@ -497,6 +498,7 @@ export interface AgentModelStore<Agent = unknown> {
     now: string,
     /** Jobs billing these payers stay queued (held for budget). `null` names the pool. */
     heldPayers?: readonly (string | null)[],
+    computer?: string,
   ): Promise<JobRecord[]>
   /** Claim one queued job by id (attended turns and Derive machines). Null when it is not queued. */
   claimJob(id: string, leaseUntil: string, now: string): Promise<JobRecord | null>
@@ -599,6 +601,7 @@ export interface AgentModelStore<Agent = unknown> {
     patch: AccountPatch,
     expectSecretEnc?: string | null,
     expectOwner?: string,
+    expectStatus?: AccountStatus,
   ): Promise<AccountRecord | null>
   deleteAccount(id: string, orgId: string): Promise<boolean>
 }

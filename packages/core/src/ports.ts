@@ -3100,6 +3100,7 @@ export interface AgentRecord {
   instructions_artifact_id: string | null
   /** Where its jobs run: the owner's runner or MCP session, or a Derive sandbox. */
   machine: import("./agent-model").AgentMachine
+  computer: string | null
   sandbox_id: string | null
   sandbox_state_json: string | null
   /** Derive machine lifecycle: null until one is needed (lib/job-machine.ts). */
@@ -3169,6 +3170,7 @@ export const syntheticAgent = (
   description: null,
   instructions_artifact_id: null,
   machine: "owner",
+  computer: null,
   sandbox_id: null,
   sandbox_state_json: null,
   sandbox_phase: null,

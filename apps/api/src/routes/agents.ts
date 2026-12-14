@@ -177,6 +177,7 @@ export const agentRoutes = (ctx: AppContext) => {
       description: a.description,
       instructions_short_id: extra.instructions_short_id ?? null,
       machine: a.machine,
+      computer: a.computer,
       runtime:
         a.machine === "derive" && deps.runtime && !retiredSandbox(a)
           ? {
@@ -267,6 +268,11 @@ export const agentRoutes = (ctx: AppContext) => {
       machine: z
         .enum(["owner", "derive"])
         .describe("Where its jobs run: the owner's runner or MCP session, or a Derive sandbox."),
+      computer: z
+        .string()
+        .nullable()
+        .optional()
+        .describe("The computer pinned to this owner runner."),
       provider: z.enum(["claude-code", "codex"]).describe("Which coding agent runs its jobs."),
       runtime: z
         .object({
@@ -845,6 +851,14 @@ export const agentRoutes = (ctx: AppContext) => {
           b.connection_ids ?? parseConnectionIds(agent.connection_ids_json),
         ))
       if (refused) return bail(fail(c, 400, refused))
+      if (b.machine === "derive" && agent.computer)
+        return bail(
+          fail(
+            c,
+            409,
+            "This agent is pinned to a computer. Create a separate agent to run on Derive.",
+          ),
+        )
       if (b.machine === "derive" && !(await cloudEnabled(meta, deps.runtime, org)))
         return bail(
           fail(c, 400, "Connect boat.dev in Settings → Connections before using cloud agents"),

@@ -727,6 +727,16 @@ export function buildContext(input: AppDeps) {
   // The one job a `dkjob_` bearer may touch. Set only when agentFor resolved a job token;
   // the job routes read it to pin the principal to exactly its job.
   const jobScopeCache = new WeakMap<Context, string>()
+  const computerRoute = async (c: Context, jobId: string, agent: AgentRecord) => {
+    const { method, path } = c.req
+    const route = /^\/v1\/jobs\/([^/]+)\/(work|account|environment|git|tool|report)$/.exec(path)
+    if (route) return route[1] === jobId
+    if (method === "POST") return path === "/v1/assets" || path === "/v1/artifacts"
+    const skill = /^\/v1\/artifacts\/([^/]+)\/content$/.exec(path)
+    if (method !== "GET" || !skill || !agent.instructions_artifact_id) return false
+    const instructions = await meta.getArtifactById(agent.instructions_artifact_id)
+    return instructions?.short_id === skill[1]
+  }
   const agentFor = async (c: Context): Promise<AgentRecord | null> => {
     if (agentCache.has(c)) return agentCache.get(c) ?? null
     const b = bearer(c)
@@ -797,7 +807,7 @@ export function buildContext(input: AppDeps) {
         // inside the token's remaining TTL. A job token lives exactly as long as the claim it
         // was minted for: `<job>~<claim>`, the claim being the job's started_at. A retry is a
         // new claim, so it cannot revive an earlier machine's token.
-        const [jobId, claimMs] = claim.id.split("~")
+        const [jobId, claimMs, runner] = claim.id.split("~")
         const j = jobId ? await meta.getJob(jobId) : null
         const claimStamp = /^\d{10,14}$/.test(claimMs ?? "")
           ? new Date(Number(claimMs)).toISOString()
@@ -828,6 +838,15 @@ export function buildContext(input: AppDeps) {
           if (ag && ag.org_id === claim.orgId) {
             const actor = turn?.actor_id ?? ag.created_by
             const member = actor ? await meta.getMembership(ag.org_id, actor) : null
+            if (
+              runner === "computer" &&
+              (!member ||
+                !ag.computer ||
+                ag.machine !== "owner" ||
+                !jobId ||
+                !(await computerRoute(c, jobId, ag)))
+            )
+              return null
             if (!turn || member || reportOnly) {
               a = {
                 ...ag,

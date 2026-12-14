@@ -7975,6 +7975,8 @@ export interface components {
              * @enum {string}
              */
             machine: "owner" | "derive";
+            /** @description The computer pinned to this owner runner. */
+            computer?: string | null;
             /**
              * @description Which coding agent runs its jobs.
              * @enum {string}
