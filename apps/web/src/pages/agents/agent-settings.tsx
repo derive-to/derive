@@ -24,17 +24,30 @@ import {
 } from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 import { useAuth } from "@/ctx"
-import { accountsQuery, agentConnectionsQuery, artifactQuery } from "@/lib/queries"
+import {
+  accountsQuery,
+  agentConnectionsQuery,
+  agentRuntimeQuery,
+  artifactQuery,
+} from "@/lib/queries"
 import { dayLabel } from "@/lib/time"
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { cn } from "@/lib/utils"
-import { accountLabel } from "../settings/accounts-section"
+import { accountLabel, accountStatus } from "../settings/accounts-section"
 import { PagesField } from "./agent-artifacts"
 import { sourceName, useNoAccount } from "./agent-jobs"
 import { RepositoryField } from "./agent-repository"
 import { RunsOnField } from "./agent-runs-on"
 import { TriggersField } from "./agent-triggers"
-import { machineOf, modelChoices, ownerMachineName, runnerCommand, when } from "./format"
+import {
+  accountUsable,
+  machineOf,
+  modelChoices,
+  ownerMachineName,
+  runnerCommand,
+  unavailableMachine,
+  when,
+} from "./format"
 import { Field, Group, Segmented, Sub, Verb } from "./rows"
 
 // An agent's Settings tab. Everything a coding session set when it made the agent is changed
@@ -52,6 +65,8 @@ type Props = {
 export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
   const edit = agent.can_manage
   const { me } = useAuth()
+  const runtime = useQuery(agentRuntimeQuery())
+  const unavailable = unavailableMachine(agent)
   const noAccount = useNoAccount(agent, me?.id ?? "")
   const update = useApiMutation({
     mutationFn: (patch: AgentPatch) => api.updateAgent(agent.id, patch),
@@ -93,47 +108,59 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
       </Group>
 
       <Group label="Running" testId="agent-running">
-        <TriggersField agent={agent} edit={edit} />
-        <Field label="Machine">
-          <Segmented
-            testId="agent-machine"
-            value={agent.machine}
-            disabled={!edit}
-            // Derive machines are on per workspace and nothing tells the web which; a
-            // workspace without them gets the API's refusal as the error toast.
-            onChange={(v) => set({ machine: v as AgentDetail["machine"] })}
-            options={[
-              { value: "owner", label: ownerMachineName(agent.created_by, names) },
-              { value: "derive", label: "Derive" },
-            ]}
-          />
-          {agent.machine === "owner" && (
-            <Sub>
-              {agent.seen_at
-                ? `${machineOf(agent, names).on ? "Connected" : "Last seen"} ${when(agent.seen_at)}`
-                : "Not connected yet"}
-            </Sub>
-          )}
-          {agent.machine === "derive" && (
-            <Sub>
-              {agent.sandbox.fresh
-                ? "A Derive sandbox, new for each task."
-                : "A Derive sandbox that keeps its files between tasks."}
-            </Sub>
-          )}
-          {agent.machine === "derive" && noAccount && (
-            <p data-testid="agent-machine-needs-account" className="text-sm text-warning">
-              Needs a model account below. A Derive machine has no login to borrow.
-            </p>
-          )}
-          {agent.machine === "derive" && agent.sources.length === 0 && !agent.repository && (
-            <Sub>
-              <span data-testid="agent-machine-no-sources">
-                Nothing on anyone’s computer reaches it. What the skill needs goes under Sources.
-              </span>
-            </Sub>
-          )}
-        </Field>
+        <TriggersField agent={agent} edit={edit && !unavailable} />
+        {unavailable ? (
+          <Field label="Machine">Unavailable</Field>
+        ) : (
+          <Field label="Machine">
+            <Segmented
+              testId="agent-machine"
+              value={agent.machine}
+              disabled={!edit}
+              onChange={(v) => set({ machine: v as AgentDetail["machine"] })}
+              options={[
+                { value: "owner", label: ownerMachineName(agent.created_by, names) },
+                { value: "derive", label: "boat.dev", disabled: !runtime.data?.enabled },
+              ]}
+            />
+            {agent.machine === "owner" && (
+              <Sub>
+                {agent.seen_at
+                  ? `${machineOf(agent, names).on ? "Connected" : "Last seen"} ${when(agent.seen_at)}`
+                  : "Not connected yet"}
+              </Sub>
+            )}
+            {agent.machine === "derive" && (
+              <Sub>
+                {agent.sandbox.fresh
+                  ? "A Boat sandbox, new for each task."
+                  : "A Boat sandbox that keeps its files between tasks."}
+              </Sub>
+            )}
+            {edit && runtime.data && !runtime.data.enabled && (
+              <Link
+                to="/settings/$section"
+                params={{ section: "sources" }}
+                data-testid="agent-machine-connect"
+                className="text-sm text-muted-foreground underline"
+              >
+                Connect boat.dev to run in the cloud
+              </Link>
+            )}
+            {agent.machine === "derive" && noAccount && (
+              <p data-testid="agent-machine-needs-account" className="text-sm text-warning">
+                Needs a model account below. A Boat sandbox has no login to borrow.
+              </p>
+            )}
+            {agent.machine === "derive" && agent.sources.length === 0 && !agent.repository && (
+              <Sub>
+                <span data-testid="agent-machine-no-sources">
+                  Nothing on anyone’s computer reaches it. What the skill needs goes under Sources.
+                </span>
+              </Sub>
+            )}
+          </Field>
+        )}
         <AccountField agent={agent} edit={edit} onSave={set} />
         <ModelField agent={agent} edit={edit} onSave={set} />
         <RunBudgetField agent={agent} edit={edit} onSave={set} />
@@ -153,7 +180,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
             />
           </Field>
         )}
-        {agent.machine === "derive" && (
+        {agent.machine === "derive" && !unavailable && (
           <SandboxFields
             agent={agent}
             edit={edit}
@@ -341,10 +368,7 @@ function InstructionsField({
 
 const DEFAULT = "default"
 
-// The run budget (`max_run_ms`). A Derive machine stops a task at this deadline, so a skill
-// that installs tools or runs a long suite needs more than the 15-minute default; an owner
-// machine's claim lapses after it. Milliseconds on the wire, minutes and hours to a person.
-const RUN_BUDGETS = [
+const RUN_BUDGETS_MS = [
   { value: DEFAULT, label: "Default" },
   { value: "900000", label: "15 min" },
   { value: "1800000", label: "30 min" },
@@ -364,10 +388,10 @@ function RunBudgetField({
 }) {
   const current = agent.max_run_ms === null ? DEFAULT : String(agent.max_run_ms)
   // A budget set over the API to a value the picker doesn't list still shows as itself.
-  const options = RUN_BUDGETS.some((o) => o.value === current)
-    ? RUN_BUDGETS
+  const options = RUN_BUDGETS_MS.some((o) => o.value === current)
+    ? RUN_BUDGETS_MS
     : [
-        ...RUN_BUDGETS,
+        ...RUN_BUDGETS_MS,
         { value: current, label: `${Math.round((agent.max_run_ms ?? 0) / 60_000)} min` },
       ]
   return (
@@ -403,10 +427,11 @@ function AccountField({
   const accounts = useQuery({ ...accountsQuery(), enabled: edit || !!agent.account_id })
   // An agent may run on its manager's own account or a shared one, never a teammate's.
   const usable = (accounts.data ?? []).filter(
-    (a) => (a.mine || a.shared) && a.status !== "connecting" && a.status !== "needs_attention",
+    (a) => accountUsable(a) && a.provider === (agent.provider === "codex" ? "codex" : "claude"),
   )
   const current = accounts.data?.find((a) => a.id === agent.account_id)
-  const label = (a: ModelAccount) => `${accountLabel(a)}${a.hint ? ` ${a.hint}` : ""}`
+  const label = (a: ModelAccount) =>
+    [accountLabel(a), a.hint, accountStatus(a)].filter(Boolean).join(" · ")
   const hidden = "An account you can’t see"
   return (
     <Field label="Model account">
@@ -436,7 +461,7 @@ function AccountField({
             )}
             {current && !usable.some((a) => a.id === current.id) && (
               <SelectItem value={current.id} disabled>
-                {accountLabel(current)} · Finish connecting
+                {label(current)}
               </SelectItem>
             )}
             {usable.map((a) => (
@@ -590,10 +615,7 @@ function SandboxFields({
           options={[
             { value: "small", label: "Small" },
             { value: "default", label: "Standard" },
-            // Ortam's largest machine is Standard.
-            ...(agent.runtime?.provider === "boat" || spec.size === "large"
-              ? [{ value: "large", label: "Large" }]
-              : []),
+            { value: "large", label: "Large" },
           ]}
         />
       </Field>

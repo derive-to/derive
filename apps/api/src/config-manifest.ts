@@ -417,16 +417,10 @@ const CONFIG_VARS: ConfigVar[] = [
     example: "1",
   },
   {
-    name: "DERIVE_SANDBOX_PROVIDER",
+    name: "DERIVE_RUNNER_PATH",
     group: "advanced",
-    doc: "Default adapter for workspaces without a saved compute connection: ortam or boat. Owners connect either provider in Settings. Existing sandboxes stay pinned until retirement.",
-    example: "ortam",
-  },
-  {
-    name: "DERIVE_ORTAM_RUNNER_PATH",
-    group: "advanced",
-    doc: "Derive machines (Ortam sandboxes). Each sandbox installs this exact, pinned CLI. Unset =\nno Derive machines on this deploy.",
-    example: "/opt/derive/bin/derive.js",
+    doc: "Path to the pinned CLI in a Boat sandbox. Without a runner path or archive, only owner runners are available.",
+    example: "/home/ortam/derive-runtime/0.8.13/node_modules/@derive-to/cli/bin/derive.js",
   },
   {
     name: "DERIVE_RUNNER_ARCHIVE_URL",
@@ -439,24 +433,6 @@ const CONFIG_VARS: ConfigVar[] = [
     group: "advanced",
     doc: "SHA-256 of DERIVE_RUNNER_ARCHIVE_URL. Setup verifies these exact bytes before installation.",
     example: "<64 lowercase hex characters>",
-  },
-  {
-    name: "DERIVE_ORTAM_API_URL",
-    group: "advanced",
-    doc: "The Ortam API Derive machines are created through.",
-    example: "https://api.ortam.dev/v1",
-  },
-  {
-    name: "DERIVE_ORTAM_INTEGRATION_KEY",
-    group: "advanced",
-    doc: "Derive machines: the Ortam API key owned by the deployment, never a user connection.\nEvery managed sandbox lives in this key's Ortam organization. Rotate within that\norganization: a key from another one cannot see the sandboxes already made. Keep the key\navailable for shutdown/cleanup even after withdrawing the rollout allowlist.",
-    active: true,
-  },
-  {
-    name: "DERIVE_MANAGED_RUNS_ALLOWLIST",
-    group: "advanced",
-    doc: "Workspace IDs whose agents may run on a Derive machine, comma-separated; `*` allows\nevery workspace. Empty keeps them off. A workspace with its own sandbox connection uses that.",
-    active: true,
   },
   {
     name: "DERIVE_MACHINE_LIMIT",

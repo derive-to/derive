@@ -4,30 +4,22 @@ import type { AppContext } from "../context"
 import { BoatClient } from "../lib/boat-client"
 import { encryptSecret } from "../lib/crypto"
 import { bail, fail } from "../lib/http"
-import { OrtamClient } from "../lib/ortam-client"
 import {
   BOAT_API_URL,
-  managedFor,
-  ORTAM_API_URL,
+  boatConnection,
+  retiredSandbox,
   runtimeConnection,
   runtimeConnectionId,
-  sandboxApiUrl,
-  workspaceRuntime,
 } from "../lib/runtime-connection"
-import { log } from "../log"
-import { accountConnectionPending, stopAccountConnection } from "./account-login"
 
 const Connection = z
   .object({
     available: z.boolean(),
-    provider: z.enum(["boat", "ortam"]),
+    provider: z.literal("boat"),
     connected: z.boolean(),
     account_id: z.string().nullable(),
     can_manage: z.boolean(),
     snapshot: z.string().nullable(),
-    managed: z
-      .boolean()
-      .describe("Cloud work runs on the deployment's own machines when nothing is connected."),
   })
   .openapi("ComputeConnection")
 const response = {
@@ -42,16 +34,14 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
   const app = new OpenAPIHono<BlankEnv>()
   const available = !!deps.encryptionKey && !!deps.runtime && !!meta.jobExecution
   const view = async (org: string, canManage: boolean) => {
-    const cn = await runtimeConnection(meta, org)
+    const cn = await boatConnection(meta, org)
     return {
       available,
-      provider: (await workspaceRuntime(meta, deps.runtime, org)).provider,
+      provider: "boat" as const,
       connected: cn?.status === "active",
       account_id: cn?.status === "active" ? cn.broker_ref : null,
       can_manage: canManage,
-      snapshot:
-        cn?.toolkit === "boat" ? ((await meta.getOrgSettings(org)).boatSnapshot ?? null) : null,
-      managed: available && managedFor(deps.runtime, org),
+      snapshot: cn ? ((await meta.getOrgSettings(org)).boatSnapshot ?? null) : null,
     }
   }
 
@@ -83,7 +73,7 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
             "application/json": {
               schema: z.object({
                 api_key: z.string().trim().min(8).max(4096),
-                provider: z.enum(["boat", "ortam"]).default("ortam"),
+                provider: z.literal("boat"),
               }),
             },
           },
@@ -102,31 +92,21 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
         return bail(fail(c, 503, "Cloud compute is not enabled on this server"))
       const old = await runtimeConnection(meta, org)
       const input = c.req.valid("json")
-      const label = input.provider === "boat" ? "boat.dev" : "Ortam"
-      if (old && old.toolkit !== input.provider && old.status === "active")
-        return bail(fail(c, 409, "Disconnect the current sandbox provider before switching."))
-      let identity: { user_id: string; organization_id: string }
+      let account: string
       try {
-        identity = await (input.provider === "boat"
-          ? new BoatClient(BOAT_API_URL, input.api_key, deps.runtimeFetch)
-          : new OrtamClient(ORTAM_API_URL, input.api_key, deps.runtimeFetch)
-        ).authenticate()
+        const client = new BoatClient(BOAT_API_URL, input.api_key, deps.runtimeFetch)
+        account = (await client.authenticate()).user_id
       } catch {
         return bail(
           fail(
             c,
             400,
-            `${label} could not verify this key. Check the key and its sandbox permissions, then try again.`,
+            "boat.dev could not verify this key. Check the key and its sandbox permissions, then try again.",
           ),
         )
       }
-      // A sandbox belongs to the account that created it. Rotation must keep that identity.
-      const account =
-        input.provider === "boat"
-          ? identity.user_id
-          : `${identity.organization_id}:${identity.user_id}`
-      if (!old || old.toolkit !== input.provider || old.broker_ref !== account) {
-        if (old?.status === "active")
+      if (old?.toolkit !== "boat" || old.broker_ref !== account) {
+        if (old?.toolkit === "boat" && old.status === "active")
           return bail(
             fail(
               c,
@@ -135,7 +115,11 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
             ),
           )
         const agents = await meta.listAgents(org)
-        if (agents.some((a) => a.sandbox_phase !== null && a.sandbox_phase !== "failed"))
+        if (
+          agents.some(
+            (a) => a.sandbox_phase !== null && a.sandbox_phase !== "failed" && !retiredSandbox(a),
+          )
+        )
           return bail(
             fail(
               c,
@@ -143,12 +127,6 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
               "The previous account is still stopping its compute. Try again when it finishes.",
             ),
           )
-      }
-      if (old && old.toolkit !== input.provider) {
-        // Disconnect keeps the old credential for cleanup. Replacement is safe only
-        // after every sandbox is retired, and never while a model login owns compute.
-        if ((await meta.listAccounts(org)).some((a) => accountConnectionPending(a, key)))
-          return bail(fail(c, 409, "Finish or cancel model sign-in before switching providers."))
       }
       const secret_enc = encryptSecret(input.api_key, key)
       if (old) {
@@ -160,8 +138,8 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
             broker_ref: account,
             status: "active",
             toolkit: input.provider,
-            base_url: sandboxApiUrl(input.provider),
-            scopes_label: label,
+            base_url: BOAT_API_URL,
+            scopes_label: "boat.dev",
           },
           old.secret_enc,
           old.status,
@@ -178,10 +156,10 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
             toolkit: input.provider,
             broker: "none",
             broker_ref: account,
-            base_url: sandboxApiUrl(input.provider),
+            base_url: BOAT_API_URL,
             secret_enc,
             status: "active",
-            scopes_label: label,
+            scopes_label: "boat.dev",
           })
         } catch {
           return bail(fail(c, 409, "This connection changed. Open it again."))
@@ -222,8 +200,8 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
       if (!(await ctx.managementPrincipal(c)))
         return bail(fail(c, 403, "A workspace owner chooses the runner setup"))
       if (!available) return bail(fail(c, 503, "Cloud compute is not enabled on this server"))
-      const cn = await runtimeConnection(meta, org)
-      if (cn?.status !== "active" || cn.toolkit !== "boat")
+      const cn = await boatConnection(meta, org)
+      if (cn?.status !== "active")
         return bail(fail(c, 409, "Connect boat.dev to choose a Boat snapshot"))
       await meta.setBoatSnapshot(org, c.req.valid("json").snapshot)
       return c.json(await view(org, true))
@@ -241,7 +219,7 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
     async (c) => {
       const org = await requireWorkspace(c, "manage")
       if (org instanceof Response) return bail(org)
-      const cn = await runtimeConnection(meta, org)
+      const cn = await boatConnection(meta, org)
       if (cn) {
         // Retain the encrypted key for archive operations. No new work can spend it.
         const changed = await meta.updateConnectionCredential(
@@ -252,15 +230,6 @@ export const runtimeConnectionRoutes = (ctx: AppContext) => {
           cn.status,
         )
         if (!changed) return bail(fail(c, 409, "This connection changed. Open it again."))
-        for (const a of await meta.listAccounts(org)) {
-          if (a.status !== "connecting") continue
-          await meta.updateAccount(a.id, org, { status: "needs_attention" }, a.secret_enc)
-          await ctx.afterResponse(c, () =>
-            stopAccountConnection(ctx, a).catch(() => {
-              log.warn("compute login cleanup deferred", { account: a.id })
-            }),
-          )
-        }
       }
       return c.json(await view(org, true))
     },

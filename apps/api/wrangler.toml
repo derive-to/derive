@@ -112,8 +112,6 @@ new_sqlite_classes = ["RunContainer"]
 tag = "v6"
 deleted_classes = ["RepoSyncRunner"]
 
-# The hosted-run container (RunContainer, created in v5) ran one automation run per
-# instance. Jobs on a Derive machine run in an Ortam sandbox instead, so the class retires.
 [[migrations]]
 tag = "v7"
 deleted_classes = ["RunContainer"]
@@ -305,12 +303,7 @@ zone_name = "derive.page"
 # dashboard variable — no code change, and it overrides nothing else.
 DERIVE_SUPERADMIN_EMAILS = "anir@derive.to,rob@derive.to,mert@derive.to"
 DERIVE_SIGNUP_MODE = "open"
-# The workspaces whose agents may run on a Derive machine (an Ortam sandbox). The
-# deployment-owned integration key is a Worker secret, never a user connection.
-DERIVE_MANAGED_RUNS_ALLOWLIST = "*"
-# The pinned CLI a Derive machine installs and launches for each job (docs/ortam-smoke.md).
-# Execution still requires the workspace allowlist above and the workspace's agentWrites.
-DERIVE_ORTAM_RUNNER_PATH = "/home/ortam/derive-runtime/0.8.13/node_modules/@derive-to/cli/bin/derive.js"
+DERIVE_RUNNER_PATH = "/home/ortam/derive-runtime/0.8.13/node_modules/@derive-to/cli/bin/derive.js"
 # Machines one workspace may hold at once (each cloud session or task holds one; parked ones
 # do not count). A team running ten sessions each needs more than the default of 20.
 DERIVE_WORKSPACE_MACHINE_LIMIT = "60"

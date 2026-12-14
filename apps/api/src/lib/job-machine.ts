@@ -15,13 +15,12 @@ import { agentWritesOff } from "./agent-writes"
 import { turnProblem } from "./job-command"
 import type { JobDeps } from "./job-policy"
 import { jobOverBudget, noteHeldForBudget, reportJob, wakeClaimed, wakeSettled } from "./jobs"
-import { OrtamClient } from "./ortam-client"
 import { MAX_RUN_CEILING_MS, machineClock, tokenExpiryAfter } from "./run-lifecycle"
 import { signWorkToken } from "./run-token"
-import { cloudEnabled, connectionClient, workspaceRuntime } from "./runtime-connection"
+import { BOAT_API_URL, boatClient, boatConnection, cloudEnabled } from "./runtime-connection"
 import { redactedOutputTail, runtimeFailureReason } from "./runtime-diagnostics"
 import type { RuntimeConfig } from "./runtime-setup"
-import { runnerRunsJobs, runtimeSetup } from "./runtime-setup"
+import { BOAT_DISK_ROOT, runtimeSetup } from "./runtime-setup"
 import {
   type SandboxClient,
   type SandboxCreate,
@@ -58,17 +57,13 @@ export interface MachineDeps extends JobDeps {
   now?: () => Date
 }
 
-const WORKDIR = "/home/ortam/work"
+const WORKDIR = `${BOAT_DISK_ROOT}/work`
 /** After a failed shared sandbox, wait this long times the failure count before trying again,
  *  and after this many failures in a row, fail the work that was waiting for it. */
 const RETRY_BACKOFF_MS = 10 * 60_000
 const MAX_SANDBOX_FAILURES = 3
 /** A shared sandbox's provider-side stop timer at creation, before any job sets its own. */
 const CREATE_TTL_SECONDS = 2700
-const CREATE_REPLAY_MS = 24 * 60 * 60_000 - 60_000
-/** The provider as a person knows it, for a refusal quoted back to them. */
-const providerName = (state: { provider?: "ortam" | "boat" } | null) =>
-  state?.provider === "boat" ? "boat.dev" : "Ortam"
 /** A start the provider refused for now (see SandboxRateLimited). */
 const WAITING = Symbol("waiting")
 /** A start the provider refused outright (see SandboxRefused). */
@@ -94,8 +89,8 @@ interface SandboxState {
   size?: SandboxSize
   environment?: string
   setup_script?: string
-  provider?: "ortam" | "boat"
-  connection_id?: string
+  provider: "boat"
+  connection_id: string
   /** Encrypted controller credential retained until this sandbox finishes retirement. */
   credential_enc?: string | null
   account_id?: string
@@ -127,7 +122,6 @@ interface MachineState {
   stop_op?: string
   process_id?: string
   launch_timeout_seconds?: number
-  launch_keep_awake?: boolean
   runner_path?: string
   runner_setup?: string
   /** Present when the job runs on its own sandbox rather than its agent's shared one. */
@@ -195,20 +189,6 @@ const parse = <T>(s: string | null): T | null => {
   }
 }
 
-/** Does the pinned sandbox runner know job tokens? `runner run` with a `dkjob_` token arrived
- *  in CLI 0.8.0; an older pinned install would fail every job. A path with no version (a
- *  self-host's own install) is trusted. */
-export { runnerRunsJobs } from "./runtime-setup"
-
-/** Which workspaces may run Derive machines: the managed Ortam allowlist, once the sandbox
- *  runner can run jobs. */
-export const machineWorkspaces = (
-  config: RuntimeConfig | undefined | undefined,
-): ReadonlySet<string> =>
-  config?.managed?.apiKey && runnerRunsJobs(config.runnerPath, config.runnerVersion)
-    ? config.managed.workspaceIds
-    : new Set()
-
 /** The one create request for a sandbox; a replay with its key must send the same. */
 const sandboxRequest = (
   name: string,
@@ -224,57 +204,23 @@ const sandboxRequest = (
   ...(state.snapshot ? { snapshot: state.snapshot } : {}),
 })
 
-/** The sandbox keeps cleanup authority even if provider replacement races creation.
- * Same-account key rotation uses the current key; another account uses the pinned key. */
-const runtimeFor = async (deps: MachineDeps, orgId: string, state: SandboxState | null) => {
-  const current = await workspaceRuntime(deps.meta, deps.config, orgId)
-  if (state?.api_url && state.connection_id && state.credential_enc) {
-    const cn = current.connection
-    const sameAccount =
-      cn?.id === state.connection_id &&
-      cn.toolkit === state.provider &&
-      cn.broker_ref === state.account_id
-    return {
-      provider: state.provider ?? "ortam",
-      apiUrl: state.api_url,
-      connection: {
-        id: state.connection_id,
-        toolkit: state.provider ?? "ortam",
-        secret_enc: sameAccount ? cn.secret_enc : state.credential_enc,
-        broker_ref: state.account_id,
-      },
-    }
-  }
-  // Existing integration sandboxes retain their deployment credential. A workspace
-  // connection cannot take ownership of their per-agent integration identity.
-  return state?.api_url && !state.connection_id
-    ? { provider: state.provider ?? "ortam", apiUrl: deps.config.apiUrl, connection: null }
-    : current
-}
+const isBoatSandbox = (state: SandboxState | null | undefined): state is SandboxState =>
+  state?.provider === "boat" && state.api_url === BOAT_API_URL && !!state.connection_id
 
-/** One provider selection for normal work and retirement. */
-const clientFor = async (
+const sameAccount = (state: SandboxState, current: { id: string; broker_ref: string }) =>
+  current.id === state.connection_id &&
+  current.broker_ref === (state.account_id ?? state.identity.user_id)
+
+const sandboxAccountClient = async (
   deps: MachineDeps,
   agent: AgentRecord,
-  state: SandboxState | null,
+  state: SandboxState,
 ): Promise<SandboxClient> => {
-  const runtime = await runtimeFor(deps, agent.org_id, state)
-  if (
-    state &&
-    (state.api_url !== runtime.apiUrl || (state.provider ?? "ortam") !== runtime.provider)
-  )
-    throw new Error("Sandbox belongs to a different runtime")
-  if (runtime.connection) {
-    if (
-      state?.connection_id &&
-      (state.connection_id !== runtime.connection.id ||
-        state.provider !== runtime.connection.toolkit)
-    )
-      throw new Error("Sandbox connection changed")
-    return connectionClient(runtime.connection, deps.secret, deps.fetcher)
-  }
-  if (!deps.config.managed?.apiKey) throw new Error("Derive machines are not configured")
-  return new OrtamClient(deps.config.apiUrl, deps.config.managed.apiKey, deps.fetcher)
+  if (!isBoatSandbox(state)) throw new Error("Sandbox belongs to a different runtime")
+  const current = await boatConnection(deps.meta, agent.org_id)
+  if (current && sameAccount(state, current)) return boatClient(current, deps.secret, deps.fetcher)
+  if (!state.credential_enc) throw new Error("Sandbox connection changed")
+  return boatClient({ secret_enc: state.credential_enc }, deps.secret, deps.fetcher)
 }
 
 /** A new sandbox's frozen state: the workspace runtime and the agent's machine spec. */
@@ -285,27 +231,21 @@ async function newSandbox(
   actorId: string | null | undefined,
   failures: number,
 ): Promise<SandboxState> {
-  const runtime = await runtimeFor(deps, agent.org_id, null)
-  const auth = await (await clientFor(deps, agent, null)).authenticate()
+  const connection = await boatConnection(deps.meta, agent.org_id)
+  if (connection?.status !== "active") throw new Error("Sandbox connection is unavailable")
+  const identity = await boatClient(connection, deps.secret, deps.fetcher).authenticate()
+  if (identity.user_id !== connection.broker_ref)
+    throw new Error("boat.dev credential ownership changed")
   return {
-    api_url: runtime.apiUrl,
-    provider: runtime.provider,
+    api_url: BOAT_API_URL,
+    provider: "boat",
     actor_id: actorId ?? agent.created_by ?? undefined,
     setup_script: runtimeSetup(deps.config.runnerArchive),
-    ...(runtime.connection
-      ? {
-          connection_id: runtime.connection.id,
-          credential_enc: runtime.connection.secret_enc,
-          account_id: runtime.connection.broker_ref,
-        }
-      : {}),
-    identity: { organization_id: auth.organization_id, user_id: auth.user_id },
-    // The agent's own machine wins; the workspace snapshot stays the default.
-    ...(spec.snapshot
-      ? { snapshot: spec.snapshot }
-      : runtime.provider === "boat"
-        ? { snapshot: (await deps.meta.getOrgSettings(agent.org_id)).boatSnapshot }
-        : {}),
+    connection_id: connection.id,
+    credential_enc: connection.secret_enc,
+    account_id: connection.broker_ref,
+    identity,
+    snapshot: spec.snapshot ?? (await deps.meta.getOrgSettings(agent.org_id)).boatSnapshot,
     ...(spec.size ? { size: spec.size } : {}),
     ...(spec.environment ? { environment: spec.environment } : {}),
     generation: newId("sbg"),
@@ -332,15 +272,10 @@ async function createStep(
   }
 }
 
-const createRecoveryProblem = (state: SandboxState, at: string): string | null => {
+const createRecoveryProblem = (state: SandboxState): string | null => {
   if (state.create_problem) return state.create_problem
   if (!state.create_request)
     return "This legacy machine creation needs manual recovery: its original request is unknown."
-  if (state.create_submitted_at && (state.provider ?? "ortam") === "ortam") {
-    const age = Date.parse(at) - Date.parse(state.create_submitted_at)
-    if (!Number.isFinite(age) || age < 0 || age >= CREATE_REPLAY_MS)
-      return "This machine creation needs manual recovery: Ortam's safe replay window has ended."
-  }
   return null
 }
 
@@ -375,13 +310,10 @@ const admitted = async (deps: MachineDeps, agent: AgentRecord, state: SandboxSta
     (await agentWritesOff(deps.meta, agent.org_id))
   )
     return false
-  const current = (await workspaceRuntime(deps.meta, deps.config, agent.org_id)).connection
-  if (!state?.connection_id) return !state?.api_url || !current
-  return (
-    current?.id === state.connection_id &&
-    current.toolkit === state.provider &&
-    (!state.account_id || current.broker_ref === state.account_id)
-  )
+  if (!state) return true
+  if (!isBoatSandbox(state)) return false
+  const current = await boatConnection(deps.meta, agent.org_id)
+  return current?.status === "active" && sameAccount(state, current)
 }
 
 /** The agent's shared-sandbox state, or null when it has none in use. */
@@ -392,54 +324,15 @@ const sharedState = (agent: AgentRecord) =>
 
 // ---- An agent's shared sandbox ---------------------------------------------------------------
 
-/** Whether `error`, from a call about sandbox `id`, means the provider no longer has it: the
- *  provider said not found, and a read of the sandbox itself agrees. */
-async function vanished(
-  client: SandboxClient,
-  error: unknown,
-  id: string,
-  identity: SandboxState["identity"],
-): Promise<boolean> {
-  if (!client.notFound?.(error)) return false
-  return client.isSandboxDeleted(id, identity).catch(() => false)
-}
-
 /** Advance one agent's shared sandbox a step. Returns the agent as it now stands. */
 export async function advanceSandbox(
   deps: MachineDeps,
   agent: AgentRecord,
   actorId?: string | null,
 ): Promise<AgentRecord | null> {
-  try {
-    return await advanceSandboxStep(deps, agent, actorId)
-  } catch (error) {
-    const state = sharedState(agent)
-    if (!agent.sandbox_id || !state) throw error
-    const client = await clientFor(deps, agent, state)
-    if (!(await vanished(client, error, agent.sandbox_id, state.identity))) throw error
-    // The provider no longer has the sandbox (as Ortam did to every existing sandbox on
-    // 2026-10-17, without a word to its holders). There is nothing left to stop or to wait
-    // for: finish the deletion on this side, and count it like a failed sandbox so the next
-    // job builds a fresh one after the usual backoff rather than in a tight loop.
-    return deps.meta.transitionAgentSandbox(agent.id, agent.org_id, agent.sandbox_rev, {
-      phase: "deleting",
-      state_json: JSON.stringify({
-        ...state,
-        stop_op: undefined,
-        delete_op: undefined,
-        failures: (state.failures ?? 0) + (agent.sandbox_phase === "deleting" ? 0 : 1),
-      }),
-    })
-  }
-}
-
-async function advanceSandboxStep(
-  deps: MachineDeps,
-  agent: AgentRecord,
-  actorId?: string | null,
-): Promise<AgentRecord | null> {
   const { meta } = deps
   const state = parse<SandboxState>(agent.sandbox_state_json)
+  if (agent.sandbox_phase !== null && !isBoatSandbox(state)) return agent
   let revision = agent.sandbox_rev
   const move = async (
     phase: AgentRecord["sandbox_phase"],
@@ -482,7 +375,7 @@ async function advanceSandboxStep(
       }),
     })
   }
-  if (!state) return move("failed")
+  if (!state) return agent
   const id = agent.sandbox_id
   // `failed` ends a sandbox's life with a failure counted toward the backoff; a deliberate
   // delete (spec changed, agent moved off Derive) ends with no sandbox at all.
@@ -498,7 +391,7 @@ async function advanceSandboxStep(
 
   if (agent.sandbox_phase === "creating") {
     const at = iso(deps)
-    const problem = createRecoveryProblem(state, at)
+    const problem = createRecoveryProblem(state)
     if (problem)
       return state.create_problem === problem
         ? agent
@@ -511,7 +404,7 @@ async function advanceSandboxStep(
         { failures: 0, retired_at: at, credential_enc: undefined, account_id: undefined },
         null,
       )
-    const client = await clientFor(deps, agent, state)
+    const client = await sandboxAccountClient(deps, agent, state)
     const submitted = replaying ? state : { ...state, create_submitted_at: at }
     if (!(await move("creating", submitted))) return null
     let created: Awaited<ReturnType<typeof createStep>>
@@ -538,7 +431,7 @@ async function advanceSandboxStep(
     }
     return move("provisioning", { ...submitted, create_op: created.create_op }, created.sandbox_id)
   }
-  const client = await clientFor(deps, agent, state)
+  const client = await sandboxAccountClient(deps, agent, state)
 
   switch (agent.sandbox_phase) {
     case "provisioning": {
@@ -570,10 +463,6 @@ async function advanceSandboxStep(
       const sandbox = await client.sandbox(id, state.identity)
       if (sandbox.state === "stopped")
         return move(allowed ? "ready" : "deleting", { stop_op: undefined, failures: 0 })
-      // Ortam ends a sandbox whose activation failed in `failed`, which refuses every lifecycle
-      // call (409). It will not come back: delete it, and the next job builds a fresh one.
-      if (sandbox.state === "failed")
-        return move("deleting", { stop_op: undefined, failures: broke() })
       if (!state.stop_op) {
         const op = await client.lifecycle(
           id,
@@ -670,57 +559,6 @@ async function borrow(
 
 /** Advance one job's turn a step. */
 export async function advanceMachineJob(deps: MachineDeps, job: JobRecord): Promise<void> {
-  try {
-    await advanceMachineJobStep(deps, job)
-  } catch (error) {
-    const { meta } = deps
-    const agent = await meta.getAgent(job.agent_id)
-    const m = parse<MachineState>(job.machine_json)
-    const own = m?.own ?? null
-    const shared = agent && !own ? parse<SandboxState>(agent.sandbox_state_json) : null
-    const state = own ?? shared
-    const sandbox = own ? own.sandbox_id : agent?.sandbox_id
-    if (!agent || !m || !state || !sandbox) throw error
-    const client = await clientFor(deps, agent, state)
-    if (!(await vanished(client, error, sandbox, state.identity))) throw error
-    // The provider no longer has the machine (as Ortam did to every existing sandbox on
-    // 2026-10-17, without a word to its holders). Whatever ran on it is lost: fail the work
-    // if it is open, and let go of the machine so the next turn, or the agent's next job,
-    // builds a fresh one instead of asking after this one every pass with no end.
-    await failIfOpen(
-      deps,
-      agent,
-      job,
-      "The machine for this job is gone from the provider, so it was given up before the runner reported back.",
-    )
-    if (own) {
-      await meta.transitionJobMachine(job.id, job.machine_rev, {
-        phase: "deleting",
-        machine_json: JSON.stringify({
-          ...m,
-          own: { ...own, stop_op: undefined, delete_op: undefined },
-        }),
-      })
-      return
-    }
-    const released = await meta.transitionJobMachine(job.id, job.machine_rev, {
-      phase: "released",
-    })
-    if (released && shared?.holder === job.id)
-      await meta.transitionAgentSandbox(agent.id, agent.org_id, agent.sandbox_rev, {
-        phase: "deleting",
-        state_json: JSON.stringify({
-          ...shared,
-          holder: null,
-          stop_op: undefined,
-          delete_op: undefined,
-          failures: (shared.failures ?? 0) + 1,
-        }),
-      })
-  }
-}
-
-async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise<void> {
   const { meta } = deps
   const agent = await meta.getAgent(job.agent_id)
   const m = parse<MachineState>(job.machine_json)
@@ -739,13 +577,14 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
   const own = m?.own ?? null
   const shared = agent && !own ? parse<SandboxState>(agent.sandbox_state_json) : null
   const state: SandboxState | null = own ?? shared
+  if (state && !isBoatSandbox(state)) return
   if (!agent || !m || !state || (shared && (shared.holder !== job.id || !agent.sandbox_id))) {
     // Nothing to return the machine to: finish the bookkeeping and fail the work if it is open.
     await failIfOpen(deps, agent, job, "The machine for this job is gone.")
     await move("released")
     return
   }
-  const client = await clientFor(deps, agent, state)
+  const client = await sandboxAccountClient(deps, agent, state)
   const at = iso(deps)
   // The provider is out of starts for now: wait, saying why, instead of asking every pass.
   if (
@@ -760,12 +599,12 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
   const recordCompute = async (sandboxId: string, stopped: string) => {
     if (!m.active_at) return
     const usage = await client
-      .usage?.(sandboxId, m.active_at, stopped, state.identity)
+      .usage(sandboxId, m.active_at, stopped, state.identity)
       .catch(() => null)
     const updated = await meta.jobExecution?.compute(job.id, job.org_id, {
       turn: m.turn,
-      provider: state.provider ?? "ortam",
-      ...(state.connection_id ? { connection_id: state.connection_id } : {}),
+      provider: state.provider,
+      connection_id: state.connection_id,
       sandbox_id: sandboxId,
       started_at: m.active_at,
       stopped_at: stopped,
@@ -781,7 +620,7 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
       return await start()
     } catch (error) {
       if (error instanceof SandboxRefused) {
-        const why = `${providerName(state)} would not start a machine: ${error.message}`
+        const why = `boat.dev would not start a machine: ${error.message}`
         await failIfOpen(deps, agent, job, why, false)
         return REFUSED
       }
@@ -797,7 +636,7 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
       move(phase, { own: { ...own, ...next } })
     const ownKey = `derive-job-${job.id}-${own.generation}`
     if (job.machine_phase === "creating") {
-      const problem = createRecoveryProblem(own, at)
+      const problem = createRecoveryProblem(own)
       const hold = async (reason: string, retained = own) => {
         const held = await move("creating", {
           own: { ...retained, create_problem: reason },
@@ -835,7 +674,7 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
               deps,
               agent,
               job,
-              `${providerName(submitted)} would not start a machine: ${error.message}`,
+              `boat.dev would not start a machine: ${error.message}`,
               false,
             )
           return
@@ -900,21 +739,6 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
   }
   const expired = at >= m.deadline_at
   const open = job.status === "running"
-  const environment = async () => ({
-    DERIVE_TOKEN: await signWorkToken(
-      "job",
-      deps.secret,
-      `${job.id}~${Date.parse(job.started_at ?? "")}`,
-      agent.id,
-      agent.org_id,
-      tokenExpiryAfter(Date.parse(m.deadline_at)),
-    ),
-    DERIVE_SERVER: deps.server,
-    DERIVE_JOB_ID: job.id,
-    DERIVE_RUNNER_ISOLATED: "1",
-    RUNNER_TIMEOUT_MS: String(Math.max(1, Date.parse(m.deadline_at) - Date.parse(at))),
-  })
-
   const launch = async (current: JobRecord) => {
     const claim = parse<MachineState>(current.machine_json)
     if (
@@ -938,15 +762,22 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
           "--cwd",
           WORKDIR,
         ],
-        cwd: "/home/ortam",
-        // The launch is replayed under one key, and a provider may refuse a replay whose
-        // request differs at all: the runner's budget is the claim's, not this pass's clock.
+        cwd: "/home/user",
         env: {
-          ...(await environment()),
+          DERIVE_TOKEN: await signWorkToken(
+            "job",
+            deps.secret,
+            `${job.id}~${Date.parse(current.started_at)}`,
+            agent.id,
+            agent.org_id,
+            tokenExpiryAfter(Date.parse(claim.deadline_at)),
+          ),
+          DERIVE_SERVER: deps.server,
+          DERIVE_JOB_ID: job.id,
+          DERIVE_RUNNER_ISOLATED: "1",
           RUNNER_TIMEOUT_MS: String(claim.launch_timeout_seconds * 1000),
         },
         timeout_seconds: claim.launch_timeout_seconds,
-        keep_awake: claim.launch_keep_awake ?? false,
       },
       `derive-job-${m.turn}-launch`,
       state.identity,
@@ -973,17 +804,11 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
           await move("ready", { active_at: m.active_at ?? at })
           return
         }
-        const env = await environment()
         const op = await startOrWait(() =>
-          client.lifecycle(sandbox, "resume", `derive-job-${m.turn}-resume`, state.identity, env, {
+          client.lifecycle(sandbox, "resume", `derive-job-${m.turn}-resume`, state.identity, {
             size: state.size,
             environment: state.environment,
-            // An armed timer is part of the keyed request, so it is measured from the turn's
-            // start, which a replay repeats; a provider's own deadline timer from now.
-            ttl_seconds: ttlFor(
-              m.deadline_at,
-              client.stopTimer === "armed" ? (job.started_at ?? at) : at,
-            ),
+            ttl_seconds: ttlFor(m.deadline_at, at),
           }),
         )
         if (op === WAITING) return
@@ -1006,46 +831,32 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
     }
     case "ready": {
       const observed = await client.sandbox(sandbox, state.identity)
-      // The provider must stop the machine by itself if this controller never does: a deadline
-      // timer bounds compute after resume; an idle timer resets with activity; a maximum
-      // lifetime ends it whatever happens; an armed timer is set inside the machine by the
-      // launch itself (Ortam, which has none of its own). All keep the controller deadline and
-      // process timeout.
       if (
         observed.state !== "ready" ||
-        (client.stopTimer !== "armed" && providerStopSeconds(observed, at) <= 0) ||
-        (client.stopTimer === "deadline" &&
-          observed.auto_stop_after_seconds >
-            Math.max(CREATE_TTL_SECONDS, ttlFor(m.deadline_at, at)) + TTL_SLACK_SECONDS)
+        !Number.isFinite(observed.auto_stop_after_seconds) ||
+        observed.auto_stop_after_seconds <= 0 ||
+        observed.auto_stop_after_seconds >
+          Math.max(CREATE_TTL_SECONDS, ttlFor(m.deadline_at, at)) + TTL_SLACK_SECONDS
       ) {
-        // Say what the provider showed: the state, timer and deadline are not output.
-        const lifetime =
-          client.stopTimer === "idle" ? `, lifetime ${observed.lifetime_ends_at ?? "none"}` : ""
         await move("stopping", {
           exit: {
             status: "not_ready",
-            reason: `state ${observed.state}, stop timer ${observed.auto_stop_after_seconds}s${lifetime}`,
+            reason: `state ${observed.state}, stop timer ${observed.auto_stop_after_seconds}s`,
           },
         })
         return
       }
       const launching = await move("launching", {
-        launch_keep_awake: client.stopTimer === "idle",
         launch_timeout_seconds: Math.max(
           1,
           Math.ceil((Date.parse(m.deadline_at) - Date.parse(at)) / 1000),
         ),
       })
-      // Exactly the transition's winner submits. The start is keyed to this turn, so Ortam
-      // answers a repeat with the same process; a lost response still leaves `launching` until
-      // the deadline stops the machine.
       if (!launching || !job.started_at) return
       await launch(launching)
       return
     }
     case "launching": {
-      // Ortam returns its keyed process; Boat inspects the owned runner marker before
-      // submitting. The request, including timeout, stays identical after response loss.
       await launch(job)
       return
     }
@@ -1066,27 +877,6 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
     }
     case "stopping": {
       const observed = await client.sandbox(sandbox, state.identity)
-      // A sandbox Ortam marked `failed` (an activation that failed on resume) refuses stop with
-      // a 409 forever. Give the job back to the queue and the sandbox to deletion; the next
-      // turn builds a fresh one.
-      if (observed.state === "failed") {
-        await failIfOpen(deps, agent, job, "The machine for this job failed to start.")
-        if (own) {
-          await move("deleting")
-          return
-        }
-        const released = await move("released")
-        if (released && shared)
-          await meta.transitionAgentSandbox(agent.id, agent.org_id, agent.sandbox_rev, {
-            phase: "deleting",
-            state_json: JSON.stringify({
-              ...shared,
-              holder: null,
-              failures: (shared.failures ?? 0) + 1,
-            }),
-          })
-        return
-      }
       // The task's next turn is already waiting (a follow-up, or an interrupt that ended this
       // turn): hand it the running machine instead of stopping and resuming it, which costs a
       // provider start and minutes. Only while the provider's timer still covers a full turn.
@@ -1098,10 +888,8 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
         )
         if (
           after?.status === "queued" &&
-          // An armed timer still holds this turn's deadline, and the next launch moves it.
-          (client.stopTimer === "armed" ||
-            providerStopSeconds(observed, at) >=
-              ttlFor(new Date(next.deadline).toISOString(), at) - RELAUNCH_SLACK_SECONDS)
+          observed.auto_stop_after_seconds >=
+            ttlFor(new Date(next.deadline).toISOString(), at) - RELAUNCH_SLACK_SECONDS
         ) {
           await recordCompute(sandbox, at)
           await move("parked")
@@ -1148,19 +936,6 @@ async function advanceMachineJobStep(deps: MachineDeps, job: JobRecord): Promise
   }
 }
 
-/** How long the provider lets the machine run if nothing here stops it: its idle timer, or
- *  the time left to its maximum lifetime when the provider has no idle stop. Zero when
- *  nothing would stop it. */
-const providerStopSeconds = (
-  observed: { auto_stop_after_seconds: number; lifetime_ends_at?: string | null },
-  at: string,
-): number => {
-  if (observed.auto_stop_after_seconds > 0) return observed.auto_stop_after_seconds
-  if (!observed.lifetime_ends_at) return 0
-  const ends = Date.parse(observed.lifetime_ends_at)
-  return Number.isFinite(ends) ? Math.max(0, Math.floor((ends - Date.parse(at)) / 1000)) : 0
-}
-
 /** A provider stop timer that covers the turn's deadline with room to stop cleanly. */
 const ttlFor = (deadlineAt: string, at: string) =>
   Math.max(60, Math.ceil((Date.parse(deadlineAt) - Date.parse(at)) / 1000) + 600)
@@ -1184,7 +959,23 @@ async function failIfOpen(
   }).catch(() => null)
 }
 
-// ---- The pass --------------------------------------------------------------------------------
+async function pendingBoatTask(meta: MachineDeps["meta"], agent: AgentRecord, job: JobRecord) {
+  const next = (await meta.jobExecution?.turns(job.id, job.org_id))?.find(
+    (turn) => turn.status === "queued" || turn.status === "running",
+  )
+  if (!next) return null
+  const execution = JSON.parse(next.execution_json) as JobExecution
+  if (execution.sandbox?.provider !== "boat") return null
+  // The machine the turn was admitted with, not whatever the agent says now.
+  const spec = parseAgentSandbox(execution.sandbox?.spec_json ?? agent.sandbox_json)
+  const parked = parse<MachineState>(job.machine_json)?.own
+  // An interactive session always gets its own machine, whatever the agent shares.
+  const ownsMachine =
+    spec.fresh ||
+    !!taskOptions(job.meta_json).session ||
+    (job.machine_phase === "parked" && !!parked)
+  return { next, execution, spec, parked, ownsMachine }
+}
 
 /** One pass: advance every machine job, then every shared sandbox mid-lifecycle, then start
  *  queued work within the limits. Each item is isolated; a failure defers it. */
@@ -1223,7 +1014,6 @@ export async function machinePass(
       await work()
       out.advanced++
     } catch (error) {
-      // Ortam bodies and runner output can carry credentials: ids and a category only.
       log.warn("machine step deferred", { what, id, reason: runtimeFailureReason(error) })
     }
   }
@@ -1291,13 +1081,15 @@ export async function machinePass(
   // release and the agent's) goes back to ready.
   for (const agent of await meta.listAgentsInSandboxPhase(["busy"], 100))
     await guard("repair", agent.id, async () => {
-      const holder = parse<SandboxState>(agent.sandbox_state_json)?.holder
+      const state = sharedState(agent)
+      if (!isBoatSandbox(state)) return
+      const holder = state.holder
       const job = holder ? await meta.getJob(holder) : null
       if (job && machineHoldsCompute(job.machine_phase)) return
       await meta.transitionAgentSandbox(agent.id, agent.org_id, agent.sandbox_rev, {
         phase: "ready",
         state_json: JSON.stringify({
-          ...parse<SandboxState>(agent.sandbox_state_json),
+          ...state,
           holder: null,
         }),
       })
@@ -1307,7 +1099,8 @@ export async function machinePass(
   // A shared sandbox whose agent no longer runs on Derive is deleted; its files are gone with it.
   for (const agent of await meta.listAgentsInSandboxPhase(["ready"], 100)) {
     if (!canWork()) return out
-    if (!(await admitted(deps, agent, sharedState(agent))))
+    const state = sharedState(agent)
+    if (isBoatSandbox(state) && !(await admitted(deps, agent, state)))
       await guard("retire", agent.id, () =>
         meta.transitionAgentSandbox(agent.id, agent.org_id, agent.sandbox_rev, {
           phase: "deleting",
@@ -1349,19 +1142,9 @@ export async function machinePass(
           })
         return
       }
-      const next = (await meta.jobExecution?.turns(job.id, job.org_id))?.find(
-        (turn) => turn.status === "queued" || turn.status === "running",
-      )
-      if (!next) return
-      const execution = JSON.parse(next.execution_json) as JobExecution
-      // The machine the turn was admitted with, not whatever the agent says now.
-      const spec = parseAgentSandbox(execution.sandbox?.spec_json ?? agent.sandbox_json)
-      const parked = parse<MachineState>(job.machine_json)?.own
-      // An interactive session always gets its own machine, whatever the agent shares.
-      const ownsMachine =
-        spec.fresh ||
-        !!taskOptions(job.meta_json).session ||
-        (job.machine_phase === "parked" && !!parked)
+      const pending = await pendingBoatTask(meta, agent, job)
+      if (!pending) return
+      const { next, execution, spec, parked, ownsMachine } = pending
       if (tried.has(ownsMachine ? job.id : agent.id)) return
       tried.add(ownsMachine ? job.id : agent.id)
       if (!(await admitted(deps, agent, ownsMachine ? (parked ?? null) : sharedState(agent))))
@@ -1440,9 +1223,6 @@ export async function machinePass(
         if (agent) {
           const starting = agent
           await advanceAgent(starting, next.actor_id).catch(async (error: unknown) => {
-            // Failing before a sandbox exists (Ortam refusing the key, say) counts like any
-            // failed sandbox, so the backoff and MAX_SANDBOX_FAILURES apply and the waiting
-            // work is eventually told, instead of retrying every minute with no end.
             await meta.transitionAgentSandbox(starting.id, starting.org_id, starting.sandbox_rev, {
               phase: "failed",
               state_json: JSON.stringify({ failures: failures + 1, failed_at: iso(deps) }),
@@ -1482,15 +1262,11 @@ async function failWaiting(deps: MachineDeps, agent: AgentRecord, why: string) {
       (job.scheduled_for && job.scheduled_for > now)
     )
       continue
+    const pending = await pendingBoatTask(deps.meta, agent, job)
+    if (!pending || pending.ownsMachine) continue
     const claimed = await deps.meta.claimJob(job.id, iso(deps), iso(deps))
     if (!claimed) continue
-    if (claimed.started_at)
-      await deps.meta.jobExecution?.claim(claimed.id, claimed.org_id, claimed.started_at)
-    await reportJob(deps, agent, job.id, {
-      started_at: claimed.started_at,
-      status: "failed",
-      body_md: why,
-    }).catch(() => null)
+    await failIfOpen(deps, agent, claimed, why, false)
   }
 }
 
@@ -1501,6 +1277,7 @@ export async function retireSandbox(
   agent: AgentRecord,
 ): Promise<boolean> {
   const state = parse<SandboxState>(agent.sandbox_state_json)
+  if (agent.sandbox_phase && agent.sandbox_phase !== "failed" && !isBoatSandbox(state)) return false
   const sharedDone = !state?.identity || !!state.retired_at
   if (!deps) return sharedDone
   const taskMachines = await deps.meta.retireAgentMachines(agent.org_id, agent.id)
@@ -1521,7 +1298,7 @@ export async function retireSandbox(
  *  from the new spec. A sandbox in use finishes its task first and keeps the spec it started
  *  with; a task's own sandbox keeps the spec its task was admitted with. */
 export async function replaceIdleSandbox(meta: MetaStore, agent: AgentRecord): Promise<void> {
-  if (agent.sandbox_phase !== "ready") return
+  if (agent.sandbox_phase !== "ready" || !isBoatSandbox(sharedState(agent))) return
   await meta.transitionAgentSandbox(agent.id, agent.org_id, agent.sandbox_rev, {
     phase: "deleting",
   })
@@ -1550,8 +1327,9 @@ export async function attachSession(
         ? "This session is paused. Resume it first."
         : "This session is still starting.",
     }
-  const client = await clientFor(deps, agent, own)
-  if (!client.sshKey) return { ok: false, status: 409, error: "This machine has no SSH access." }
+  if (!isBoatSandbox(own))
+    return { ok: false, status: 409, error: "This session uses an unavailable machine." }
+  const client = await sandboxAccountClient(deps, agent, own)
   return { ok: true, ...(await client.sshKey(own.sandbox_id, publicKey, own.identity)) }
 }
 
@@ -1563,6 +1341,7 @@ export function sessionClaim(job: JobRecord) {
     !job.started_at ||
     !taskOptions(job.meta_json).session ||
     !state?.own?.sandbox_id ||
+    !isBoatSandbox(state.own) ||
     !state.turn ||
     !Number.isFinite(Date.parse(state.deadline_at)) ||
     Date.parse(state.deadline_at) <= Date.now()
@@ -1578,14 +1357,6 @@ export function sessionClaim(job: JobRecord) {
     connectionId: state.own.connection_id,
     apiUrl: state.own.api_url,
   }
-}
-
-export async function sessionTunnelRequest(deps: MachineDeps, job: JobRecord) {
-  const agent = await deps.meta.getAgent(job.agent_id)
-  const own = parse<MachineState>(job.machine_json)?.own
-  if (!agent || !own?.sandbox_id || !sessionClaim(job)) return null
-  const client = await clientFor(deps, agent, own)
-  return client.sshTunnel ? client.sshTunnel(own.sandbox_id, own.identity) : null
 }
 
 /** The pass that starts a just-opened job on its Derive machine now rather than at the next

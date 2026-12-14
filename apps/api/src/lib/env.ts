@@ -12,41 +12,22 @@ export const superAdminsFromEnv = (env: { DERIVE_SUPERADMIN_EMAILS?: string }): 
     .map((s) => s.trim().toLowerCase())
     .filter(Boolean)
 
-/** A comma-separated set of immutable workspace ids. An absent value and an explicitly empty
- *  value both parse to an empty set; callers decide whether absence means unrestricted (Node
- *  self-host) or fail-closed (the multi-tenant edge). */
-export const workspaceIdsFromEnv = (raw: string | undefined): ReadonlySet<string> =>
-  new Set(
-    (raw ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean),
-  )
-
 /** The Derive-machine runtime config, or undefined when no runner is configured. One
  *  builder for the Node entry and both Worker uses (the app and the scheduled tick). */
-export const ortamRuntimeFromEnv = (env: {
-  DERIVE_SANDBOX_PROVIDER?: string
-  DERIVE_ORTAM_RUNNER_PATH?: string
+export const runtimeFromEnv = (env: {
+  DERIVE_RUNNER_PATH?: string
   DERIVE_RUNNER_ARCHIVE_URL?: string
   DERIVE_RUNNER_ARCHIVE_SHA256?: string
-  DERIVE_ORTAM_API_URL?: string
-  DERIVE_ORTAM_INTEGRATION_KEY?: string
-  DERIVE_MANAGED_RUNS_ALLOWLIST?: string
   DERIVE_MACHINE_LIMIT?: string
   DERIVE_WORKSPACE_MACHINE_LIMIT?: string
 }) => {
   if (!!env.DERIVE_RUNNER_ARCHIVE_URL !== !!env.DERIVE_RUNNER_ARCHIVE_SHA256)
     throw new Error("Set both runner archive URL and SHA-256, or leave both unset")
-  const provider = env.DERIVE_SANDBOX_PROVIDER ?? "ortam"
-  if (provider !== "ortam" && provider !== "boat") throw new Error("Unknown sandbox provider")
-  const apiKey = provider === "ortam" ? env.DERIVE_ORTAM_INTEGRATION_KEY : undefined
   const runnerPath = env.DERIVE_RUNNER_ARCHIVE_SHA256
     ? archiveRunnerPath(env.DERIVE_RUNNER_ARCHIVE_SHA256)
-    : env.DERIVE_ORTAM_RUNNER_PATH
+    : env.DERIVE_RUNNER_PATH
   return runnerPath
     ? {
-        provider: provider as "ortam" | "boat",
         runnerPath,
         ...(env.DERIVE_RUNNER_ARCHIVE_URL && env.DERIVE_RUNNER_ARCHIVE_SHA256
           ? {
@@ -56,16 +37,6 @@ export const ortamRuntimeFromEnv = (env: {
               },
             }
           : {}),
-        apiUrl:
-          provider === "boat"
-            ? "https://boat.dev/api/v1"
-            : (env.DERIVE_ORTAM_API_URL ?? "https://api.ortam.dev/v1"),
-        managed: apiKey
-          ? {
-              apiKey,
-              workspaceIds: workspaceIdsFromEnv(env.DERIVE_MANAGED_RUNS_ALLOWLIST),
-            }
-          : undefined,
         limits: {
           global: limitFromEnv(env.DERIVE_MACHINE_LIMIT, 100),
           workspace: limitFromEnv(env.DERIVE_WORKSPACE_MACHINE_LIMIT, 20),

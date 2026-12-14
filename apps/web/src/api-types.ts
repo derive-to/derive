@@ -1485,7 +1485,7 @@ export interface paths {
                         "application/json": {
                             enabled: boolean;
                             /** @enum {string|null} */
-                            provider: "ortam" | "boat" | null;
+                            provider: "boat" | null;
                         };
                     };
                 };
@@ -2144,19 +2144,6 @@ export interface paths {
                             /** @description Pin this in known_hosts. */
                             host_key: string | null;
                             tmux_session: string;
-                        } | {
-                            /** @enum {string} */
-                            transport: "websocket";
-                            /** @enum {string} */
-                            user: "ortam";
-                            host_key: string;
-                            certificate: string;
-                            /** Format: date-time */
-                            certificate_expires_at: string;
-                            tunnel_path: string;
-                            /** Format: date-time */
-                            claim: string;
-                            tmux_session: string;
                         };
                     };
                 };
@@ -2275,7 +2262,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Add a model account by pasting a key or a login. Shared accounts need an owner. */
+        /** Add a model account or replace its credentials in place. */
         post: {
             parameters: {
                 query?: never;
@@ -2283,7 +2270,21 @@ export interface paths {
                 path?: never;
                 cookie?: never;
             };
-            requestBody?: never;
+            requestBody: {
+                content: {
+                    "application/json": {
+                        account_id?: string;
+                        /** @enum {string} */
+                        provider: "claude" | "codex";
+                        /** @enum {string} */
+                        kind: "oauth" | "api_key" | "login";
+                        secret: string;
+                        name?: string;
+                        /** @default false */
+                        shared?: boolean;
+                    };
+                };
+            };
             responses: {
                 /** @description The account. */
                 201: {
@@ -5420,11 +5421,8 @@ export interface paths {
                 content: {
                     "application/json": {
                         api_key: string;
-                        /**
-                         * @default ortam
-                         * @enum {string}
-                         */
-                        provider?: "boat" | "ortam";
+                        /** @enum {string} */
+                        provider: "boat";
                     };
                 };
             };
@@ -7985,7 +7983,7 @@ export interface components {
             /** @description Cloud sandbox availability and progress. No credentials. */
             runtime?: {
                 /** @enum {string} */
-                provider: "ortam" | "boat";
+                provider: "boat";
                 reason?: string | null;
                 /** @enum {string|null} */
                 phase: "creating" | "provisioning" | "stopping" | "ready" | "busy" | "deleting" | "failed" | null;
@@ -8119,8 +8117,7 @@ export interface components {
                 };
                 compute?: {
                     turn: string;
-                    /** @enum {string} */
-                    provider: "ortam" | "boat";
+                    provider: string;
                     sandbox_id: string;
                     started_at: string;
                     stopped_at: string;
@@ -8245,8 +8242,7 @@ export interface components {
                         version: number;
                     } | null;
                     sandbox?: {
-                        /** @enum {string} */
-                        provider: "boat" | "ortam";
+                        provider: string;
                         connection_id: string | null;
                         account_id: string | null;
                     };
@@ -8273,7 +8269,7 @@ export interface components {
             mine: boolean;
             hint: string | null;
             /** @enum {string} */
-            status: "ready" | "not_checked" | "connecting" | "needs_attention";
+            status: "ready" | "not_checked" | "needs_attention";
             created_at: string;
         };
         BulkSummary: {
@@ -8704,13 +8700,11 @@ export interface components {
         ComputeConnection: {
             available: boolean;
             /** @enum {string} */
-            provider: "boat" | "ortam";
+            provider: "boat";
             connected: boolean;
             account_id: string | null;
             can_manage: boolean;
             snapshot: string | null;
-            /** @description Cloud work runs on the deployment's own machines when nothing is connected. */
-            managed: boolean;
         };
         ContextInfo: {
             id: string;

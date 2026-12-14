@@ -1,19 +1,3 @@
-/**
- * Per-JOB capability tokens: the credential a Derive machine runs one job with.
- *
- * A job dispatched to a Derive machine (an Ortam sandbox) must act as its agent to fetch its
- * environment and account, write, and report, but agent keys are shown once and stored only as
- * a hash, so no hosted process can re-read one. Instead dispatch MINTS a token per job: signed,
- * scoped to exactly one (job, agent, workspace), and expiring on its own. agentFor resolves it to
- * the same agent principal a registered key would, and the job routes additionally pin it to ITS
- * job, so a leaked token is a bounded liability: one agent, one workspace, one job, minutes.
- *
- * The `dkjob_` prefix lets bearer resolution route without trial verification. The older
- * `dkrun_`, `dksess_`, `dkwfr_` and `dkattempt_` kinds retired with the lanes that minted them;
- * such a bearer now resolves to nobody.
- *
- * A thin wrapper over lib/capability-token.ts (the HMAC format publish/upload tokens share).
- */
 import { signCapabilityToken, verifyCapabilityToken } from "./capability-token"
 
 /** What a capability token authorizes work on. `job` is a runner's: it acts as the agent on

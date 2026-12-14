@@ -3,7 +3,14 @@ import { Link } from "@tanstack/react-router"
 import type { Agent } from "@/api"
 import { LoadError } from "@/components/shared/load-error"
 import { agentsQuery } from "@/lib/queries"
-import { machineOf, ownerMachineName, rosterOf, runnerCommand, when } from "@/pages/agents/format"
+import {
+  machineOf,
+  ownerMachineName,
+  rosterOf,
+  runnerCommand,
+  unavailableMachine,
+  when,
+} from "@/pages/agents/format"
 import { Group, Machine, Meta, RowLine, rowClass } from "@/pages/agents/rows"
 import { AgentRowsSkeleton } from "@/pages/agents/skeleton"
 import { useMemberNames } from "@/pages/agents/use-member-names"
@@ -74,7 +81,7 @@ function Machines({ agents, names }: { agents: Agent[]; names: Map<string, strin
           })}
           {onDerive.length > 0 && (
             <div data-testid="machine-derive" className={rowClass()}>
-              <RowLine icon="cloud" title="Derive" detail={<AgentLinks agents={onDerive} />} />
+              <RowLine icon="cloud" title="Cloud" detail={<AgentLinks agents={onDerive} />} />
               <Meta>
                 <span>Sandbox</span>
               </Meta>
@@ -110,6 +117,7 @@ function AgentLinks({ agents }: { agents: Agent[] }) {
             className="hover:text-foreground"
           >
             {a.name}
+            {unavailableMachine(a) ? " (unavailable)" : ""}
           </Link>
         </span>
       ))}

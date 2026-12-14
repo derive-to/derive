@@ -8,7 +8,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { cronLabel, when } from "./format"
+import { computeLabel, cronLabel, unavailableMachine, when } from "./format"
 import { TaskSchedule } from "./task-schedule"
 import { taskStatus } from "./task-status"
 import { TaskReceipt, TaskUsageSummary } from "./task-usage"
@@ -90,11 +90,15 @@ export function TaskProperties({
           </dd>
           <dt>Machine</dt>
           <dd data-testid="task-fact-machine">
-            {turn?.execution.sandbox || agent?.machine === "derive"
-              ? "Derive cloud"
-              : agent
-                ? "Owner’s machine"
-                : "Unknown"}
+            {turn?.execution.sandbox
+              ? computeLabel(turn.execution.sandbox.provider)
+              : unavailableMachine(agent)
+                ? "Unavailable"
+                : agent?.machine === "derive"
+                  ? "boat.dev"
+                  : agent
+                    ? "Owner’s machine"
+                    : "Unknown"}
           </dd>
           {job.task.session && (
             <>
@@ -128,11 +132,13 @@ export function TaskProperties({
       </details>
       {agent?.can_manage && (
         <div className="border-t border-border pt-4">
-          <TaskSchedule
-            agentId={agent.id}
-            instruction={job.instruction}
-            triggers={agent.triggers}
-          />
+          {!unavailableMachine(agent) && (
+            <TaskSchedule
+              agentId={agent.id}
+              instruction={job.instruction}
+              triggers={agent.triggers}
+            />
+          )}
           <Link
             to="/agents/$id"
             params={{ id: agent.id }}

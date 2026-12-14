@@ -1,4 +1,4 @@
-import type { Agent, AgentTrigger, Job, JobDetail, JobStatus } from "@/api"
+import type { Agent, AgentTrigger, Job, JobDetail, JobStatus, ModelAccount } from "@/api"
 import { API_BASE } from "@/api"
 import type { IconName } from "@/components/icons"
 
@@ -20,12 +20,20 @@ const ONLINE_MS = 120_000
 
 export type MachineMark = { label: string; on: boolean }
 
+export const accountUsable = (account: ModelAccount) =>
+  (account.mine || account.shared) &&
+  (account.status === "ready" || account.status === "not_checked")
+
+export const unavailableMachine = (agent?: Pick<Agent, "machine" | "runtime">) =>
+  agent?.machine === "derive" && agent.runtime?.provider !== "boat"
+
 /** Where an agent's jobs run, in words, and whether that machine is answering. */
 export function machineOf(
-  agent: Pick<Agent, "machine" | "seen_at" | "created_by">,
+  agent: Pick<Agent, "machine" | "seen_at" | "created_by" | "runtime">,
   names: Map<string, string>,
 ): MachineMark {
-  if (agent.machine === "derive") return { label: "Derive", on: true }
+  if (unavailableMachine(agent)) return { label: "Unavailable", on: false }
+  if (agent.machine === "derive") return { label: "boat.dev", on: true }
   if (!agent.seen_at) return { label: "No machine", on: false }
   const owner = firstName(agent.created_by ? names.get(agent.created_by) : null)
   const label = owner ? `${owner}'s machine` : "Owner's machine"
@@ -455,6 +463,8 @@ export function groupAgents<A extends Agent>(
     )
   return { needs, derive, machines, notSetUp, lastWorked, running, waiting }
 }
+
+export const computeLabel = (provider: string) => (provider === "boat" ? "boat.dev" : provider)
 
 /** The line that starts an owner-machine agent's runner, given its key. The same shape the
  *  API returns as `runner_command` when the agent is created. */

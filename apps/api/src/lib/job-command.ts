@@ -14,7 +14,7 @@ import { readEnvironmentBindings } from "./context-environment"
 import { sha256 } from "./crypto"
 import { jobPayer, lenderOf, resolveJobCredential } from "./job-accounts"
 import { canAskAgent, canSteerJob, type JobDeps } from "./job-policy"
-import { cloudEnabled, workspaceRuntime } from "./runtime-connection"
+import { boatConnection, cloudEnabled, retiredSandbox } from "./runtime-connection"
 
 export class JobCommandError extends Error {
   constructor(
@@ -73,7 +73,7 @@ export const commandJob = async (
       !deps.cloud.config ||
       !(await cloudEnabled(deps.meta, deps.cloud.config, agent.org_id))
     )
-      reject("Connect a sandbox in Settings → Sources before starting.")
+      reject("Connect boat.dev in Settings → Connections before starting.")
     const account = await resolveJobCredential(
       deps.meta,
       deps.cloud?.secret,
@@ -91,7 +91,7 @@ export const commandJob = async (
     const skill = agent.instructions_artifact_id
       ? await deps.meta.getArtifactById(agent.instructions_artifact_id)
       : null
-    const runtime = await workspaceRuntime(deps.meta, deps.cloud?.config, agent.org_id)
+    const connection = await boatConnection(deps.meta, agent.org_id)
     if (
       agent.instructions_artifact_id &&
       (!skill || skill.org_id !== agent.org_id || skill.removed_at)
@@ -109,9 +109,9 @@ export const commandJob = async (
       environment_json: agent.environment_json ?? "{}",
       skill: skill ? { artifact_id: skill.id, version: skill.current_version } : null,
       sandbox: {
-        provider: runtime.provider,
-        connection_id: runtime.connection?.id ?? null,
-        account_id: runtime.connection?.broker_ref ?? null,
+        provider: "boat",
+        connection_id: connection?.id ?? null,
+        account_id: connection?.broker_ref ?? null,
         spec_json: agent.sandbox_json,
       },
     }
@@ -225,12 +225,15 @@ export const turnProblem = async (
 ): Promise<string | null> => {
   if (!actor || !(await canAskAgent(deps.meta, agent, actor)))
     return "The person who started this turn no longer has access."
-  const runtime = await workspaceRuntime(deps.meta, deps.cloud?.config, agent.org_id)
+  if (retiredSandbox(agent))
+    return "This agent’s previous machine is unavailable. Create an agent on your own machine or Boat."
+  const connection = await boatConnection(deps.meta, agent.org_id)
   if (
     !choice.sandbox ||
-    choice.sandbox.provider !== runtime.provider ||
-    choice.sandbox.connection_id !== (runtime.connection?.id ?? null) ||
-    choice.sandbox.account_id !== (runtime.connection?.broker_ref ?? null)
+    connection?.status !== "active" ||
+    choice.sandbox.provider !== "boat" ||
+    choice.sandbox.connection_id !== connection.id ||
+    choice.sandbox.account_id !== connection.broker_ref
   )
     return "The sandbox account changed. Start a fresh task with the new connection."
   const credential = await resolveJobCredential(

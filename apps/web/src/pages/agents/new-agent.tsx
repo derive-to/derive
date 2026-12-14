@@ -4,23 +4,26 @@ import { useRef, useState } from "react"
 import { type Agent, type Artifact, api } from "@/api"
 import { PageHeader } from "@/components/shared/page-header"
 import { PageShell } from "@/components/shared/page-shell"
+import { SecretReveal } from "@/components/shared/secret-reveal"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import {
   accountsQuery,
   agentConnectionsQuery,
+  agentRuntimeQuery,
   agentsQuery,
   artifactQuery,
   pageAsksQuery,
+  workspaceQuery,
 } from "@/lib/queries"
 import { skillBundleBytes } from "@/lib/skill-source"
 import { useApiMutation } from "@/lib/use-api-mutation"
 import { useDocumentTitle } from "@/lib/use-document-title"
 import { AskPanel } from "@/pages/artifact/ask-panel"
-import { accountLabel } from "../settings/accounts-section"
-import { PlanConnection } from "../settings/plan-connection"
-import { modelChoices } from "./format"
+import { AccountDialog, accountLabel, accountStatus } from "../settings/accounts-section"
+import { accountUsable, modelChoices, runnerCommand } from "./format"
+import { Segmented } from "./rows"
 
 // "Coding" is the agent `derive code` looks for: each task gets its own machine, so a person
 // can run many sessions at once, and it does not start a task on creation.
@@ -66,7 +69,8 @@ const skillFor = (name: string, brief: string) =>
 export function NewAgent() {
   useDocumentTitle("New agent")
   const navigate = useNavigate()
-  const runtime = useQuery({ queryKey: ["agents", "runtime"], queryFn: api.agentRuntime })
+  const runtime = useQuery(agentRuntimeQuery())
+  const workspace = useQuery(workspaceQuery())
   const accounts = useQuery(accountsQuery())
   const connections = useQuery(agentConnectionsQuery())
   const agents = useQuery(agentsQuery())
@@ -91,7 +95,10 @@ export function NewAgent() {
   const [daily, setDaily] = useState(false)
   const [coding, setCoding] = useState(false)
   const [time, setTime] = useState("09:00")
+  const [machine, setMachine] = useState<Agent["machine"]>("owner")
+  const cloud = machine === "derive"
   const [account, setAccount] = useState("")
+  const [runner, setRunner] = useState<string | null>(null)
   const [connectingPlan, setConnectingPlan] = useState(false)
   const [model, setModel] = useState("")
   const [sources, setSources] = useState<string[]>([])
@@ -111,16 +118,17 @@ export function NewAgent() {
   const writing =
     skillChats.data?.some((job) => ["queued", "running", "needs_you"].includes(job.status)) ?? false
   const firstTaskKey = useRef(crypto.randomUUID())
-  const readyAccounts = (accounts.data ?? []).filter(
-    (a) => a.status !== "connecting" && a.status !== "needs_attention",
-  )
-  const chosen = readyAccounts.find((a) => a.id === (account || readyAccounts[0]?.id))
+  const readyAccounts = (accounts.data ?? []).filter(accountUsable)
+  const selected = account || readyAccounts[0]?.id || (cloud ? "" : "codex")
+  const chosen = readyAccounts.find((a) => a.id === selected)
+  const provider = (chosen?.provider ?? selected) === "codex" ? "codex" : "claude-code"
   const duplicate =
     !created.current && agents.data?.some((a) => a.name.toLowerCase() === name.trim().toLowerCase())
   const ready =
-    runtime.data?.enabled &&
+    (!cloud || (runtime.data?.enabled && !!chosen)) &&
     !agents.isPending &&
-    !!chosen &&
+    !accounts.isPending &&
+    (!!chosen || selected === "codex" || selected === "claude") &&
     name.trim() &&
     brief.trim() &&
     !duplicate &&
@@ -157,7 +165,7 @@ export function NewAgent() {
   })
   const create = useApiMutation({
     mutationFn: async () => {
-      if (!chosen) throw new Error("Connect a model account first")
+      if (cloud && !chosen) throw new Error("Connect a model account first")
       const [hour, minute] = time.split(":").map(Number)
       const schedule = daily
         ? {
@@ -172,18 +180,20 @@ export function NewAgent() {
           name: name.trim(),
           description: brief.trim().slice(0, 280),
           instructions_short_id: page.short_id,
-          machine: "derive",
-          provider: chosen.provider === "codex" ? "codex" : "claude-code",
-          account_id: chosen.id,
+          machine,
+          provider,
+          account_id: chosen?.id ?? null,
           model: model.trim() || null,
           connection_ids: sources,
-          ...(coding
+          ...(coding && cloud
             ? { sandbox: { fresh: true }, max_run_ms: 3_600_000, max_concurrency: 10 }
             : { max_run_ms: 600_000, max_concurrency: 1 }),
           ...(schedule ? { schedule } : {}),
         } satisfies Parameters<typeof api.createAgent>[0]
         try {
-          created.current = await api.createAgent(input)
+          const { token, runner_command, ...agent } = await api.createAgent(input)
+          created.current = agent
+          if (runner_command) setRunner(runnerCommand(agent.id, token))
         } catch (error) {
           // Recover a lost response only for this form's unique skill page.
           const found = (await api.listAgents()).agents.find(
@@ -212,12 +222,53 @@ export function NewAgent() {
           dedupe_key: firstTaskKey.current,
         })
       }
-      return created.current
+      return created.current.id
     },
     invalidate: [["agents"], ["jobs"]],
-    onSuccess: (agent) =>
-      void navigate({ to: "/agents/$id", params: { id: agent.id }, search: {} }),
+    onSuccess: (id) => {
+      if (created.current?.machine !== "owner") openAgent(id)
+    },
   })
+  function openAgent(id: string) {
+    void navigate({ to: "/agents/$id", params: { id }, search: {} })
+  }
+
+  if (created.current && !create.isPending) {
+    const agent = created.current
+    return (
+      <PageShell width="wide" className="flex flex-col gap-7">
+        <PageHeader title={agent.name} />
+        <div className="flex max-w-2xl flex-col gap-4">
+          {create.error && (
+            <p role="alert">Agent created. Check its schedule and first task on the agent page.</p>
+          )}
+          {runner ? (
+            <SecretReveal
+              title="Run this command on your machine. The private key is shown once. For a token file, save only the value after DERIVE_TOKEN=, up to the first space."
+              secret={runner}
+              copySuccess="Runner command copied"
+              copyTestId="new-agent-runner-copy"
+              doneTestId="new-agent-runner-done"
+              secretTestId="new-agent-runner-command"
+              onDone={() => openAgent(agent.id)}
+            />
+          ) : (
+            <>
+              {agent.machine === "owner" && (
+                <p>
+                  Agent created. A workspace owner can replace the missing runner key in agent
+                  settings.
+                </p>
+              )}
+              <Button data-testid="new-agent-open" onClick={() => openAgent(agent.id)}>
+                Open agent
+              </Button>
+            </>
+          )}
+        </div>
+      </PageShell>
+    )
+  }
 
   return (
     <PageShell width="wide" className="flex flex-col gap-7">
@@ -284,7 +335,9 @@ export function NewAgent() {
               variant="outline"
               size="sm"
               data-testid="new-agent-draft"
-              disabled={!name.trim() || !brief.trim() || create.isPending}
+              disabled={
+                !workspace.data?.assistant || !name.trim() || !brief.trim() || create.isPending
+              }
               loading={draft.isPending}
               onClick={() => (savedSkill ? setChat(true) : draft.mutate())}
             >
@@ -300,39 +353,77 @@ export function NewAgent() {
                 Open skill
               </Link>
             ) : (
-              <span className="text-muted-foreground">You can edit its skill anytime.</span>
+              <span className="text-muted-foreground">
+                {workspace.data?.assistant
+                  ? "You can edit its skill anytime."
+                  : "AI drafting requires workspace Chat."}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-col gap-2 text-sm">
+            <span>Machine</span>
+            <Segmented
+              testId="new-agent-machine"
+              value={machine}
+              disabled={create.isPending}
+              onChange={(v) => {
+                setMachine(v === "derive" ? "derive" : "owner")
+                if (!chosen) {
+                  setAccount("")
+                  setModel("")
+                }
+              }}
+              options={[
+                { value: "owner", label: "Your machine" },
+                { value: "derive", label: "boat.dev", disabled: !runtime.data?.enabled },
+              ]}
+            />
+            {!cloud && (
+              <p className="text-muted-foreground">
+                After creation, run the command on your machine. Tasks wait until the runner starts.
+              </p>
+            )}
+            {runtime.data && !runtime.data.enabled && (
+              <p className="text-sm text-muted-foreground">
+                To run in the cloud,{" "}
+                <Link
+                  to="/settings/$section"
+                  params={{ section: "sources" }}
+                  data-testid="new-agent-connect-compute"
+                  className="underline"
+                >
+                  connect boat.dev
+                </Link>
+              </p>
             )}
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            {readyAccounts.length === 1 ? (
-              <div className="flex flex-col gap-2 text-sm">
-                <span>Model account</span>
-                <span className="flex h-9 items-center text-muted-foreground">
-                  {chosen && accountLabel(chosen)}
-                </span>
-              </div>
-            ) : (
-              <label className="flex flex-col gap-2 text-sm">
-                Model account
-                <select
-                  data-testid="new-agent-account"
-                  value={chosen?.id ?? ""}
-                  onChange={(e) => {
-                    setAccount(e.target.value)
-                    setModel("")
-                  }}
-                  disabled={create.isPending}
-                  className="h-9 rounded-md border border-input bg-background px-3 text-sm"
-                >
-                  {!readyAccounts.length && <option value="">Connect an account</option>}
-                  {readyAccounts.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {accountLabel(a)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
+            <label className="flex min-w-0 flex-col gap-2 text-sm">
+              Model account
+              <select
+                data-testid="new-agent-account"
+                value={selected}
+                onChange={(e) => {
+                  setAccount(e.target.value)
+                  setModel("")
+                }}
+                disabled={create.isPending || accounts.isPending}
+                className="h-9 rounded-md border border-input bg-background px-3 text-sm"
+              >
+                {cloud && !readyAccounts.length && <option value="">Connect an account</option>}
+                {readyAccounts.map((a) => (
+                  <option key={a.id} value={a.id}>
+                    {accountLabel(a)}
+                  </option>
+                ))}
+                {!cloud && (
+                  <>
+                    <option value="codex">Codex · Default</option>
+                    <option value="claude">Claude · Default</option>
+                  </>
+                )}
+              </select>
+            </label>
             <label className="flex flex-col gap-2 text-sm">
               Run
               <select
@@ -347,29 +438,23 @@ export function NewAgent() {
               </select>
             </label>
           </div>
-          {connectingPlan ? (
-            <PlanConnection
-              onDone={(id) => {
-                setConnectingPlan(false)
-                if (id) {
-                  setAccount(id)
-                  setModel("")
-                }
-                void accounts.refetch()
-              }}
-            />
-          ) : !readyAccounts.length ? (
+          <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
+            {chosen && accountStatus(chosen)}
+            {!chosen &&
+              !cloud &&
+              "Uses your account, then a shared one, then the login on your machine."}
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
-              data-testid="new-agent-connect-plan"
-              className="self-start text-muted-foreground"
+              data-testid={
+                readyAccounts.length ? "new-agent-another-plan" : "new-agent-connect-plan"
+              }
               onClick={() => setConnectingPlan(true)}
             >
-              Connect a plan
+              {readyAccounts.length ? "Connect another account" : "Connect a plan or API key"}
             </Button>
-          ) : null}
+          </div>
           {daily && (
             <label className="flex flex-col gap-2 text-sm">
               Time · {Intl.DateTimeFormat().resolvedOptions().timeZone}
@@ -386,18 +471,6 @@ export function NewAgent() {
           <details className="text-sm" data-testid="new-agent-options">
             <summary className="cursor-pointer text-muted-foreground">Model and access</summary>
             <div className="mt-4 flex flex-col gap-4">
-              {readyAccounts.length > 0 && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  data-testid="new-agent-another-plan"
-                  className="self-start"
-                  onClick={() => setConnectingPlan(true)}
-                >
-                  Connect another plan
-                </Button>
-              )}
               <label className="flex flex-col gap-2">
                 Model
                 <select
@@ -407,7 +480,7 @@ export function NewAgent() {
                   className="h-9 rounded-md border border-input bg-background px-3 text-sm"
                 >
                   <option value="">Use the account’s default</option>
-                  {modelChoices(chosen?.provider === "codex" ? "codex" : "claude-code").map((m) => (
+                  {modelChoices(provider).map((m) => (
                     <option key={m.id} value={m.id}>
                       {m.label}
                     </option>
@@ -455,36 +528,23 @@ export function NewAgent() {
               checked={start}
               onChange={(e) => setStart(e.target.checked)}
             />
-            Run the first task now
+            {cloud ? "Run the first task now" : "Queue the first task"}
           </label>
           {(runtime.isError || accounts.isError || connections.isError) && (
             <p role="alert" className="text-sm text-destructive">
               Couldn’t load setup. Refresh to try again.
             </p>
           )}
-          {runtime.data && !runtime.data.enabled && (
-            <p className="text-sm text-warning">
-              Enable cloud compute for this workspace to run cloud work.{" "}
-              <Link
-                to="/settings/$section"
-                params={{ section: "sources" }}
-                data-testid="new-agent-connect-compute"
-                className="underline"
-              >
-                Connect cloud compute
-              </Link>
-            </p>
-          )}
-          {!accounts.isPending && !readyAccounts.length && (
+          {accounts.data?.some((a) => !accountUsable(a)) && (
             <p className="text-sm text-muted-foreground">
-              Connect your plan or provider to get going.{" "}
+              A model account needs attention.{" "}
               <Link
                 to="/settings/$section"
                 params={{ section: "accounts" }}
                 data-testid="new-agent-connect-account"
                 className="underline"
               >
-                Connect an account
+                Manage accounts
               </Link>
             </p>
           )}
@@ -505,15 +565,22 @@ export function NewAgent() {
               disabled={!ready || draft.isPending}
               loading={create.isPending}
             >
-              {start ? "Let’s go" : "Create agent"}
+              {cloud && start ? "Let’s go" : "Create agent"}
             </Button>
-            {runtime.data?.enabled && (
-              <span className="text-sm text-muted-foreground">
-                Runs in the cloud · {runtime.data.provider === "boat" ? "boat.dev" : "Ortam"}
-              </span>
-            )}
+            {cloud && <span className="text-sm text-muted-foreground">Runs on boat.dev</span>}
           </div>
         </form>
+        {connectingPlan && (
+          <AccountDialog
+            onDone={(id) => {
+              setConnectingPlan(false)
+              if (id) {
+                setAccount(id)
+                setModel("")
+              }
+            }}
+          />
+        )}
         {chat && savedSkill && (
           <aside className="min-h-96 rounded-xl border border-border" aria-label="Write your skill">
             <AskPanel

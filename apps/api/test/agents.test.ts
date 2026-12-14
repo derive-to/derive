@@ -42,6 +42,7 @@ describe("agents: @mention → pull inbox → ack", () => {
     // The raw token still works: the agent can read its own inbox.
     const inbox = await a2.request("/v1/agent/inbox", { headers: bearer(raw) })
     expect(inbox.status).toBe(200)
+    expect((await inbox.json()).agent).toMatchObject({ id: reg.id, machine: "owner" })
     // A near-miss token (its hash) does not authenticate.
     const wrong = await a2.request("/v1/agent/inbox", { headers: bearer(stored.token) })
     expect(wrong.status).toBe(401)

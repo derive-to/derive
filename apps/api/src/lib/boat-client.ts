@@ -1,6 +1,7 @@
 import { unbound } from "@derive/broker"
 import { z } from "zod"
 import { sha256 } from "./crypto"
+import { BOAT_DISK_ROOT } from "./runtime-setup"
 import {
   type SandboxClient,
   type SandboxCreate,
@@ -33,7 +34,6 @@ const op = (kind: string, id: string, state: "running" | "succeeded" | "failed" 
 /** boat.dev: the same Agent/Job lifecycle through its public v1 API. Creates are
  * idempotent. Commands submit once. A stop is complete only after its saved-disk receipt. */
 export class BoatClient implements SandboxClient {
-  readonly stopTimer = "deadline"
   private readonly fetcher: typeof fetch
   constructor(
     readonly base: string,
@@ -129,7 +129,6 @@ export class BoatClient implements SandboxClient {
       .object({
         setup_script: z.string(),
         auto_stop_after_seconds: z.number(),
-        env: z.record(z.string(), z.string()).optional(),
         snapshot: z.string().optional(),
         environment: z.string().optional(),
       })
@@ -145,10 +144,9 @@ export class BoatClient implements SandboxClient {
           // An owner-chosen environment brings its repositories and secrets; otherwise none.
           ...(input.environment ? { environment: input.environment } : { noEnv: true }),
           ...(input.snapshot ? { from: input.snapshot } : {}),
-          ...(input.env ? { env: input.env } : {}),
           snapshots: true,
           // No org: Boat picks the key's default org, which carries the plan. Forcing "personal" gets a 402.
-          setupScript: `sudo install -d -o "$(id -u)" -g "$(id -g)" /home/ortam\n${input.setup_script}`,
+          setupScript: `sudo install -d -o "$(id -u)" -g "$(id -g)" ${BOAT_DISK_ROOT}\n${input.setup_script}`,
         },
         key,
       ),
@@ -179,7 +177,6 @@ export class BoatClient implements SandboxClient {
     action: "resume" | "stop",
     key: string,
     identity: Identity,
-    _env?: Record<string, string>,
     machine: SandboxMachine = {},
   ) {
     await this.read(id, identity)
@@ -227,7 +224,7 @@ export class BoatClient implements SandboxClient {
     const processId = `derive:${sha256(key)}`
     const existing = await this.process(id, processId, identity)
     if (existing.status !== "starting") return existing
-    const dir = `/home/ortam/.derive/operations/${sha256(key)}`
+    const dir = `${BOAT_DISK_ROOT}/.derive/operations/${sha256(key)}`
     const envDir = `/home/user/.derive/operations/${sha256(key)}`
     const envFile = `${envDir}/environment-${crypto.randomUUID()}.json`
     // Boat keeps command history. Send credentials as a private file, never shell text.
@@ -271,7 +268,7 @@ export class BoatClient implements SandboxClient {
     z.object({ processId: z.number().int(), success: z.literal(true) }).parse(
       await this.request(`/sandboxes/${encodeURIComponent(id)}/commands`, "POST", {
         command,
-        cwd: body.cwd === "/home/ortam" ? "/home/user" : body.cwd,
+        cwd: body.cwd,
         detached: true,
         timeoutSeconds: Math.min(600, body.timeout_seconds),
       }),
@@ -281,7 +278,7 @@ export class BoatClient implements SandboxClient {
   async process(sandboxId: string, id: string, identity: Identity) {
     await this.read(sandboxId, identity)
     if (/^derive:[a-f0-9]{64}$/.test(id)) {
-      const dir = `/home/ortam/.derive/operations/${id.slice(7)}`
+      const dir = `${BOAT_DISK_ROOT}/.derive/operations/${id.slice(7)}`
       const command = [
         `dir=${quote(dir)}`,
         'if [ ! -d "$dir/claim" ]; then printf starting;',

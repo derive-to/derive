@@ -128,7 +128,10 @@ export const skillJobUsage = async (
   }))
 }
 
-export function agentModelRepos(execute: Exec): AgentModelStore<AgentRecord> {
+export function agentModelRepos(
+  execute: Exec,
+  machines?: { shared: SQL; active: SQL; parked: SQL; queued: SQL; owner: SQL },
+): AgentModelStore<AgentRecord> {
   const rows = async <T>(statement: SQL): Promise<T[]> => (await execute(statement)) as T[]
   const first = async <T>(statement: SQL): Promise<T | null> =>
     (await rows<T>(statement))[0] ?? null
@@ -245,6 +248,7 @@ export function agentModelRepos(execute: Exec): AgentModelStore<AgentRecord> {
             AND kind <> 'graph'
             AND (scheduled_for IS NULL OR scheduled_for <= ${now})
             AND (machine_phase IS NULL OR machine_phase = 'released') ${held}
+            ${machines?.owner ?? sql``}
           ORDER BY created_at, id LIMIT ${n})
         RETURNING *`)
     },
@@ -317,6 +321,7 @@ export function agentModelRepos(execute: Exec): AgentModelStore<AgentRecord> {
         SELECT j.* FROM job j JOIN agent a ON a.id = j.agent_id AND a.org_id = j.org_id
         WHERE j.status = 'queued' AND j.attended = 0 AND j.kind <> 'graph' AND a.machine = 'derive'
           AND a.paused_at IS NULL AND (j.scheduled_for IS NULL OR j.scheduled_for <= ${now}) ${scope}
+          ${machines?.queued ?? sql``}
         ORDER BY j.created_at, j.id LIMIT ${Math.max(1, Math.min(200, limit))}`)
     },
     latestJobForTrigger(triggerId) {
@@ -344,6 +349,7 @@ export function agentModelRepos(execute: Exec): AgentModelStore<AgentRecord> {
       if (phases.length === 0) return Promise.resolve([])
       return rows<AgentRecord>(sql`
         SELECT * FROM agent WHERE sandbox_phase IN (${list(phases)})
+          ${machines?.shared ?? sql``}
         ORDER BY CASE WHEN sandbox_phase = 'deleting' THEN 0 ELSE 1 END,
           sandbox_rev, id LIMIT ${Math.max(1, Math.min(200, limit))}`)
     },
@@ -362,12 +368,14 @@ export function agentModelRepos(execute: Exec): AgentModelStore<AgentRecord> {
       return rows<JobRecord>(sql`
         SELECT * FROM job WHERE machine_phase IS NOT NULL
           AND machine_phase NOT IN ('released', 'parked')
+          ${machines?.active ?? sql``}
         ORDER BY CASE WHEN machine_phase IN ('stopping', 'deleting') THEN 0 ELSE 1 END,
           updated_at, id LIMIT ${Math.max(1, Math.min(200, limit))}`)
     },
     listParkedJobs(before, limit) {
       return rows<JobRecord>(sql`
         SELECT * FROM job WHERE machine_phase = 'parked' AND updated_at < ${before}
+          ${machines?.parked ?? sql``}
         ORDER BY updated_at, id LIMIT ${Math.max(1, Math.min(200, limit))}`)
     },
     async retireAgentMachines(orgId, agentId) {
@@ -375,6 +383,7 @@ export function agentModelRepos(execute: Exec): AgentModelStore<AgentRecord> {
         UPDATE job SET machine_phase = 'deleting', machine_rev = machine_rev + 1,
           updated_at = ${iso()}
         WHERE org_id = ${orgId} AND agent_id = ${agentId} AND machine_phase = 'parked'
+          ${machines?.parked ?? sql``}
         RETURNING id`)
       const left = await first<{ n: number }>(sql`
         SELECT count(*) AS n FROM job WHERE org_id = ${orgId} AND agent_id = ${agentId}
@@ -508,12 +517,13 @@ export function agentModelRepos(execute: Exec): AgentModelStore<AgentRecord> {
           ${userId ? sql`AND user_id IN (${userId}, ${WORKSPACE_ACCOUNT_OWNER})` : sql``}
         ORDER BY created_at, id`)
     },
-    updateAccount(id, orgId, patch, expectSecretEnc) {
+    updateAccount(id, orgId, patch, expectSecretEnc, expectOwner) {
       const set = assignments(patch, ACCOUNT_FIELDS)
       set.push(sql`updated_at = ${iso()}`)
       return first<AccountRecord>(sql`
         UPDATE model_account SET ${sql.join(set, sql`, `)}
         WHERE id = ${id} AND org_id = ${orgId}
+          ${expectOwner === undefined ? sql`` : sql`AND user_id = ${expectOwner}`}
           ${expectSecretEnc === undefined ? sql`` : expectSecretEnc === null ? sql`AND secret_enc IS NULL` : sql`AND secret_enc = ${expectSecretEnc}`}
         RETURNING *`)
     },

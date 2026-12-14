@@ -23,7 +23,7 @@ import { log } from "../log"
 import { agentWritesOff } from "./agent-writes"
 import { jobsOverBudget, OVER_BUDGET } from "./budget"
 import { creatorLeft, jobPayer } from "./job-accounts"
-import { commandJob, commandKey } from "./job-command"
+import { commandJob, commandKey, JobCommandError } from "./job-command"
 import { canAskAgent, canSteerJob, type JobDeps } from "./job-policy"
 import { leaseUntilFor, RUN_MAX_ATTEMPTS } from "./run-lifecycle"
 import { runtimeFailureReason } from "./runtime-diagnostics"
@@ -46,6 +46,16 @@ export const JOB_MAX_ATTEMPTS = RUN_MAX_ATTEMPTS
 const iso = (ms = Date.now()) => new Date(ms).toISOString()
 const usesCloudTurns = (agent: AgentRecord | null, job: JobRecord): agent is AgentRecord =>
   agent?.machine === "derive" && job.kind !== "graph" && job.attended === 0
+
+const continuationAgent = async ({ meta }: JobDeps, job: JobRecord) => {
+  const agent = await meta.getAgent(job.agent_id)
+  if (agent?.machine === "owner" && (await meta.jobExecution?.turns(job.id, job.org_id))?.length)
+    throw new JobCommandError(
+      "This conversation ran in the cloud. Start a new task on your machine.",
+      409,
+    )
+  return agent
+}
 
 const wake = (
   deps: JobDeps,
@@ -329,7 +339,7 @@ export const followUpJob = async (
   interrupt = false,
 ): Promise<JobRecord> => {
   const { meta } = deps
-  const agent = await meta.getAgent(job.agent_id)
+  const agent = await continuationAgent(deps, job)
   if (usesCloudTurns(agent, job)) {
     const out = await commandJob(deps, agent, authorId, {
       intent: "follow_up",
@@ -469,7 +479,7 @@ export const retryJob = async (
   actorId?: string,
   key?: string,
 ): Promise<JobRecord | null> => {
-  const agent = await deps.meta.getAgent(job.agent_id)
+  const agent = await continuationAgent(deps, job)
   if (usesCloudTurns(agent, job) && actorId) {
     const out = await commandJob(deps, agent, actorId, {
       intent: "retry",

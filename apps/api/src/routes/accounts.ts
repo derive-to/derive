@@ -5,7 +5,6 @@ import type { AppContext } from "../context"
 import { encryptSecret } from "../lib/crypto"
 import { bail, fail, readJson } from "../lib/http"
 import { credentialKind } from "../lib/job-accounts"
-import { accountLoginRoutes, stopAccountConnection } from "./account-login"
 
 // MODEL ACCOUNTS: the credential a machine uses to call a model. A person owns theirs; a
 // workspace owner may add a shared one for the whole workspace. Values are write-only: this API
@@ -20,7 +19,7 @@ const Account = z
     shared: z.boolean().describe("A workspace account every agent may fall back to."),
     mine: z.boolean(),
     hint: z.string().nullable(),
-    status: z.enum(["ready", "not_checked", "connecting", "needs_attention"]),
+    status: z.enum(["ready", "not_checked", "needs_attention"]),
     created_at: z.string(),
   })
   .openapi("ModelAccount")
@@ -35,7 +34,6 @@ const AccountName = z
 export const accountRoutes = (ctx: AppContext) => {
   const { meta, deps } = ctx
   const app = new OpenAPIHono<BlankEnv>()
-  app.route("/", accountLoginRoutes(ctx))
 
   const accountJson = (a: AccountRecord, me: string) => ({
     id: a.id,
@@ -45,7 +43,7 @@ export const accountRoutes = (ctx: AppContext) => {
     shared: a.user_id === WORKSPACE_ACCOUNT_OWNER,
     mine: a.user_id === me,
     hint: a.hint ?? (a.kind === "login" && a.status !== "connecting" ? "Login saved" : null),
-    status: a.status,
+    status: a.status === "connecting" ? ("needs_attention" as const) : a.status,
     created_at: a.created_at,
   })
 
@@ -77,7 +75,24 @@ export const accountRoutes = (ctx: AppContext) => {
       method: "post",
       path: "/v1/accounts",
       tags: ["Accounts"],
-      summary: "Add a model account by pasting a key or a login. Shared accounts need an owner.",
+      summary: "Add a model account or replace its credentials in place.",
+      request: {
+        body: {
+          required: true,
+          content: {
+            "application/json": {
+              schema: z.object({
+                account_id: z.string().min(1).optional(),
+                provider: z.enum(["claude", "codex"]),
+                kind: z.enum(["oauth", "api_key", "login"]),
+                secret: z.string().trim().min(8).max(20_000),
+                name: AccountName.optional(),
+                shared: z.boolean().default(false),
+              }),
+            },
+          },
+        },
+      },
       responses: {
         201: { description: "The account.", content: { "application/json": { schema: Account } } },
       },
@@ -87,17 +102,7 @@ export const accountRoutes = (ctx: AppContext) => {
       if (org instanceof Response) return bail(org)
       const who = await ctx.managementPrincipal(c)
       if (!who) return bail(fail(c, 403, "a signed-in person adds accounts"))
-      const b = await readJson(
-        c,
-        z.object({
-          provider: z.enum(["claude", "codex"]),
-          kind: z.enum(["oauth", "api_key", "login"]),
-          secret: z.string().trim().min(8).max(20_000),
-          name: AccountName.optional(),
-          shared: z.boolean().default(false),
-        }),
-      )
-      if (b instanceof Response) return bail(b)
+      const b = c.req.valid("json")
       if (b.provider === "codex" && b.kind === "oauth")
         return bail(fail(c, 400, "Use a Codex login file or API key"))
       if (b.provider === "claude" && b.kind === "login")
@@ -114,15 +119,35 @@ export const accountRoutes = (ctx: AppContext) => {
       if (b.shared && !(await ctx.workspaceCan(c, "manage")))
         return bail(fail(c, 403, "only a workspace owner adds a shared account"))
       if (!deps.encryptionKey) return bail(fail(c, 503, "Secret encryption is not configured"))
+      const credential = {
+        kind: credentialKind(b.provider, b.kind, b.secret),
+        secret_enc: encryptSecret(b.secret, deps.encryptionKey),
+        hint: b.kind === "login" ? "Login saved" : `…${b.secret.slice(-4)}`,
+      }
+      if (b.account_id) {
+        const existing = await manageable(c, org, who, b.account_id)
+        if (!existing) return bail(fail(c, 404, "account not found"))
+        if (b.shared !== (existing.user_id === WORKSPACE_ACCOUNT_OWNER))
+          return bail(fail(c, 409, "Account sharing changed. Open the account again."))
+        if (existing.provider !== b.provider)
+          return bail(fail(c, 400, "Reconnect with the same model provider"))
+        const updated = await meta.updateAccount(
+          existing.id,
+          org,
+          { ...credential, status: "not_checked" },
+          existing.secret_enc,
+          existing.user_id,
+        )
+        if (!updated) return bail(fail(c, 409, "This account changed. Open it again."))
+        return c.json(accountJson(updated, who), 201)
+      }
       const a = await meta.createAccount({
         id: newId("acct"),
         org_id: org,
         user_id: b.shared ? WORKSPACE_ACCOUNT_OWNER : who,
         provider: b.provider,
-        kind: credentialKind(b.provider, b.kind, b.secret),
         name: b.name ?? null,
-        secret_enc: encryptSecret(b.secret, deps.encryptionKey),
-        hint: b.kind === "login" ? "Login saved" : `…${b.secret.slice(-4)}`,
+        ...credential,
       })
       return c.json(accountJson(a, who), 201)
     },
@@ -133,8 +158,9 @@ export const accountRoutes = (ctx: AppContext) => {
     c: Parameters<typeof ctx.workspaceCan>[0],
     org: string,
     who: string,
+    id = c.req.param("id") ?? "",
   ) => {
-    const a = await meta.getAccount(c.req.param("id") ?? "")
+    const a = await meta.getAccount(id)
     const allowed =
       a &&
       a.org_id === org &&
@@ -210,7 +236,6 @@ export const accountRoutes = (ctx: AppContext) => {
       const a = await manageable(c, org, who)
       if (!a) return bail(fail(c, 404, "account not found"))
       await meta.deleteAccount(a.id, org)
-      await ctx.afterResponse(c, () => stopAccountConnection(ctx, a))
       // An agent assigned this account falls back to the asker's and the pool's.
       for (const ag of await meta.listAgents(org))
         if (ag.account_id === a.id) await meta.updateAgent(ag.id, org, { account_id: null })

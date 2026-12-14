@@ -3397,10 +3397,38 @@ export function runStoreContract(
       const paused = await mkAgent({ machine: "derive" })
       await store.updateAgent(paused.id, ORG, { paused_at: at(0) })
       const owner = await mkAgent()
-      const d = await mkJob(derive.id)
-      await mkJob(paused.id)
-      await mkJob(owner.id)
-      await mkJob(derive.id, { attended: 1 })
+      const queue = async (agent: typeof derive, attended: 0 | 1 = 0) => {
+        if (!store.jobExecution) return mkJob(agent.id, { attended })
+        const id = uuid()
+        await store.jobExecution.command({
+          intent: "start",
+          source: "app",
+          key: id,
+          actor_id: "u_maker",
+          request_hash: id,
+          org_id: ORG,
+          job: { id, agent_id: agent.id, org_id: ORG, kind: "ask", instruction: "test", attended },
+          body: "test",
+          execution: {
+            version: 1,
+            agent_name: agent.name,
+            provider: "codex",
+            model: null,
+            account_id: null,
+            connection_ids: [],
+            repositories_json: "[]",
+            environment_json: "{}",
+            skill: null,
+            sandbox: { provider: "boat", connection_id: "connection", account_id: "account" },
+          },
+        })
+        return { id }
+      }
+      const d = await queue(derive)
+      await queue(paused)
+      await queue(owner)
+      await queue(derive, 1)
+      if (store.jobExecution) await mkJob(derive.id)
       const due = (await store.listQueuedDeriveJobs(100, [ORG])).map((j) => j.id)
       expect(due).toContain(d.id)
       expect(due).toHaveLength(1)

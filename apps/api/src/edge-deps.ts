@@ -26,17 +26,9 @@ import { purgeUserDataAndSyncSeats, workspacesBlockingDeletion } from "./lib/acc
 import { makeBillingDriver } from "./lib/billing"
 import { customDomainsFromEnv } from "./lib/cloudflare-saas"
 import { cloudflareSandbox } from "./lib/code-sandbox-cloudflare"
-import { workerSessionTransport } from "./lib/session-transport-worker"
-
-declare const WebSocketPair: typeof import("@cloudflare/workers-types").WebSocketPair
 
 import { buildAuthEmail } from "./lib/email"
-import {
-  ortamRuntimeFromEnv,
-  slackFromEnv,
-  subdomainBaseFromEnv,
-  superAdminsFromEnv,
-} from "./lib/env"
+import { runtimeFromEnv, slackFromEnv, subdomainBaseFromEnv, superAdminsFromEnv } from "./lib/env"
 import {
   catalogFromGateway,
   type GatewayConfig,
@@ -69,12 +61,9 @@ const OUTBOX_NAME = "outbox"
 const PREVIEW_NAME = "previews"
 
 export interface Env {
-  DERIVE_ORTAM_RUNNER_PATH?: string
+  DERIVE_RUNNER_PATH?: string
   DERIVE_RUNNER_ARCHIVE_URL?: string
   DERIVE_RUNNER_ARCHIVE_SHA256?: string
-  DERIVE_ORTAM_API_URL?: string
-  DERIVE_ORTAM_INTEGRATION_KEY?: string
-  DERIVE_MANAGED_RUNS_ALLOWLIST?: string
   DERIVE_MACHINE_LIMIT?: string
   DERIVE_WORKSPACE_MACHINE_LIMIT?: string
   DB: D1Database
@@ -327,15 +316,7 @@ export function edgeAppDeps(env: Env, baseUrl: string): AppDeps {
   )
   const models = catalogFromGateway(workerGateway(env))
   return {
-    runtime: ortamRuntimeFromEnv(env),
-    sessionTransport: workerSessionTransport({
-      dial: (request) => fetch(request),
-      pair: () => new WebSocketPair(),
-      response: (webSocket) => {
-        const init = { status: 101, webSocket }
-        return new Response(null, init)
-      },
-    }),
+    runtime: runtimeFromEnv(env),
     meta,
     // The static operator/CI bearer (isToken). The Node entry wires this via
     // loadConfig(process.env); the edge builds deps by hand from the CF binding and

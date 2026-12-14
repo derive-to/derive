@@ -38,7 +38,7 @@ describe("worker scheduled job tick diagnostics", () => {
         { cron: "* * * * *", scheduledTime: Date.now() } as ScheduledController,
         {
           DERIVE_AUTH_SECRET: "scheduled-worker-test-secret",
-          DERIVE_ORTAM_RUNNER_PATH: "/opt/derive/bin/derive.js",
+          DERIVE_RUNNER_PATH: "/opt/derive/bin/derive.js",
           WEBHOOK_OUTBOX: {
             idFromName: () => "outbox",
             get: () => ({ fetch: async () => new Response("ok") }),

@@ -11,7 +11,6 @@ import { spawnSync } from "node:child_process"
 import { existsSync, mkdirSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import WebSocket from "ws"
 import { SESSION_RESUME, TASK_REPO } from "./conversation-format.js"
 import { githubRepoOf } from "./repo.js"
 import { DeriveClient } from "./runner.js"
@@ -26,35 +25,12 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
  *  server's own words. */
 export function sessionApi({ server, token, workspaceId, fetcher }) {
   const client = new DeriveClient(server, token, { workspaceId, fetcher })
-  const api = (path, { method = "GET", body } = {}) =>
+  return (path, { method = "GET", body } = {}) =>
     client
       .call(path, { method, ...(body ? { body: JSON.stringify(body) } : {}) })
       .catch((error) => {
         throw Object.assign(new Error(error.reason ?? error.message), { status: error.status })
       })
-  api.openSshTunnel = (path, claim) => {
-    if (!/^\/v1\/jobs\/[A-Za-z0-9_-]+\/ssh$/.test(path) || !Number.isFinite(Date.parse(claim)))
-      throw new Error("invalid SSH tunnel request")
-    const url = new URL(server)
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password)
-      throw new Error("invalid Derive server URL")
-    url.pathname = path
-    url.search = ""
-    url.hash = ""
-    url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
-    return new WebSocket(url, {
-      followRedirects: false,
-      perMessageDeflate: false,
-      maxPayload: 1_048_576,
-      handshakeTimeout: 15_000,
-      headers: {
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(workspaceId ? { "x-derive-workspace": workspaceId } : {}),
-        "x-derive-job-claim": claim,
-      },
-    })
-  }
-  return api
 }
 
 /** The agent new work runs on: `--agent` by id or name, else the workspace's agent named
@@ -75,7 +51,9 @@ export function pickAgent(agents, { agent, harness, boxes = false } = {}) {
   throw new Error(
     fits.length
       ? `pick an agent with --agent: ${names(fits)}`
-      : "no cloud agent yet. Create one in Derive (Agents → New, machine: Derive).",
+      : boxes
+        ? "Create an agent in Derive under Agents → New agent."
+        : "Interactive sessions need a boat.dev agent. Use derive run for an agent on your machine.",
   )
 }
 const names = (agents) => agents.map((a) => a.name).join(", ") || "none"
@@ -212,7 +190,7 @@ async function ensureRunning(api, id, log) {
 async function openShell(api, id) {
   const { key, publicKey } = sessionKey()
   const at = await api(`/v1/jobs/${id}/attach`, { method: "POST", body: { public_key: publicKey } })
-  return sessionShell(at, { key, id, openSshTunnel: api.openSshTunnel })
+  return sessionShell(at, { key })
 }
 
 /** Run one session command. Returns the process exit code. */
