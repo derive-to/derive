@@ -94,16 +94,14 @@ export function NewAgent() {
   const [daily, setDaily] = useState(false)
   const [coding, setCoding] = useState(false)
   const [time, setTime] = useState("09:00")
-  const host = useQuery({ ...ortamHostQuery(), refetchOnWindowFocus: true })
+  const [target, setTarget] = useState<Agent["machine"] | "ortam">("owner")
+  const cloud = target === "derive"
+  const ortam = target === "ortam"
+  const host = useQuery({ ...ortamHostQuery(), enabled: ortam, refetchOnWindowFocus: true })
   const changedWorkspace =
     host.data && workspace.data && host.data.workspace_id !== workspace.data.id
   const connected = host.data?.host
   const online = connected && runnerRecent(connected.seen_at)
-  const [target, setTarget] = useState<Agent["machine"] | "ortam" | null>(null)
-  if (target === null && !host.isPending && !host.isFetching && !workspace.isPending)
-    setTarget(online && workspace.data && !changedWorkspace && !host.isError ? "ortam" : "owner")
-  const cloud = target === "derive"
-  const ortam = target === "ortam"
   const requiresAccount = cloud || ortam
   const [account, setAccount] = useState("")
   const [runner, setRunner] = useState<string | null>(null)
@@ -133,7 +131,6 @@ export function NewAgent() {
   const duplicate =
     !created.current && agents.data?.some((a) => a.name.toLowerCase() === name.trim().toLowerCase())
   const ready =
-    target !== null &&
     !changedWorkspace &&
     (!ortam || (!host.isPending && !!workspace.data)) &&
     (!cloud || runtime.data?.enabled) &&
@@ -388,7 +385,7 @@ export function NewAgent() {
             <span>Machine</span>
             <Segmented
               testId="new-agent-machine"
-              value={target ?? ""}
+              value={target}
               disabled={create.isPending}
               onChange={chooseTarget}
               options={[
@@ -409,7 +406,7 @@ export function NewAgent() {
                     ? "Couldn’t check your Ortam host."
                     : connected
                       ? online
-                        ? `This agent gets its own computer on ${connected.name}. Files stay between tasks.`
+                        ? `${connected.name} checked in recently. Tasks wait until the agent’s computer is ready.`
                         : `Tasks will wait for ${connected.name} to check in.`
                       : "Create the agent now. Tasks will wait until you connect a host."}{" "}
                 <Link
@@ -430,11 +427,11 @@ export function NewAgent() {
                 Boat manages the sandbox. Choose this for interactive sessions with{" "}
                 <code>derive code</code>.
               </p>
-            ) : target === "owner" ? (
+            ) : (
               <p className="text-muted-foreground">
                 After creating the agent, run its command on your computer to pick up tasks.
               </p>
-            ) : null}
+            )}
             {target === "owner" && runtime.data && !runtime.data.enabled && (
               <p className="text-sm text-muted-foreground">
                 <Link

@@ -51,7 +51,7 @@ an agent cancels its open jobs and removes its schedules. Its pages and reports 
 | **[Ortam](#run-an-owner-agent-on-ortam)** | In a persistent computer on your Linux server | A connected host and a saved model account |
 | **boat.dev** | In a managed cloud sandbox | A workspace Boat connection and a saved model account |
 
-Derive preselects Ortam if your host checked in within the last two minutes. Otherwise it selects **Your machine**. You can create an Ortam agent before connecting a host. Its tasks wait for the connection.
+Choose **Ortam** to give the agent its own persistent computer. You can create the agent before connecting a host. A recent check-in means the host is online. Tasks wait until the computer is ready.
 
 Use `derive run` to send a task to any of the three. For interactive sessions with `derive code`, `derive attach` and `derive forward`, choose **boat.dev**. To join an Ortam computer, run the command in the agent’s **Settings** on the host.
 
