@@ -149,7 +149,7 @@ export const moderationRoutes = (ctx: AppContext) => {
       if (!(await workspaceCan(c, "manage"))) return bail(fail(c, 403, "forbidden"))
       const scope = (await isSuperAdmin(c)) ? undefined : await activeWorkspace(c)
       const entries = await meta.listAuditLog(scope, { actions: MODERATION_ACTIONS, limit: 200 })
-      return c.json({ audit: entries.map(({ actor_id: _, ...entry }) => entry) })
+      return c.json({ audit: z.array(AuditEntry).parse(entries) })
     },
   )
 
