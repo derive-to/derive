@@ -221,9 +221,9 @@ Closing your shell leaves the computer running. To release memory, pause the age
 
 Finish any pending agent setup with CLI 0.9 before upgrading. The new host cannot recover a copy made without a request key.
 
-**Interruptions.** If setup stops, run `derive connect` again. If it reports a tools computer without a confirmed ID, use `ortam inspect NAME --live`. Only if you can verify it was the unfinished installation, stop and delete that exact `NAME@ID`, then rerun setup.
+**If host installation stops**, run `derive connect` again. If it reports a tools computer without a confirmed ID, use `ortam inspect NAME --live`. Only if you can verify it was the unfinished installation, stop and delete that exact `NAME@ID`, then rerun setup.
 
-If the reply to a copy request gets lost, the host repeats the request. Ortam returns the same computer ID, even after the host restarts. Keep the same tools computer and store until enrollment finishes. A conflicting or retired name blocks enrollment.
+**If agent enrollment stops**, let the host retry. If necessary, restart it with `systemctl --user restart derive-ortam.service`. Keep the original host configuration and storage. Ortam can recover the copy ID even if the tools computer disappeared. Running `derive connect` again can create a different tools computer or reject a replacement. A different source ID, a conflicting copy or a retired name blocks recovery.
 
 If a task has no confirmed result, check the task and files before retrying. An external action may have succeeded.
 
