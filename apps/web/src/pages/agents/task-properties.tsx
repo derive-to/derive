@@ -8,7 +8,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog"
-import { computeLabel, cronLabel, unavailableMachine, when } from "./format"
+import { computeLabel, cronLabel, machineName, unavailableMachine, when } from "./format"
 import { TaskSchedule } from "./task-schedule"
 import { taskStatus } from "./task-status"
 import { TaskReceipt, TaskUsageSummary } from "./task-usage"
@@ -97,7 +97,7 @@ export function TaskProperties({
                 : agent?.machine === "derive"
                   ? "boat.dev"
                   : agent
-                    ? "Owner’s machine"
+                    ? machineName(agent, names)
                     : "Unknown"}
           </dd>
           {job.task.session && (

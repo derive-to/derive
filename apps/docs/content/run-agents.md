@@ -10,7 +10,7 @@ This page covers making an agent, running it, giving it work, and following that
 The quickest start is **Agents → New agent** in Derive.
 
 1. Describe its work. Derive suggests a name you can edit.
-2. Choose **Your machine** to run on your own computer, including a [self-hosted Ortam computer](#run-an-owner-agent-on-ortam). Choose Boat if your workspace has connected it.
+2. Choose [where the agent runs](#choose-a-machine). For a persistent computer on your server, select **Ortam**.
 3. Pick a model account or use the login on your machine. Choose when to run.
 4. Select **Create agent**. For Ortam, follow **Settings → Machines** once per host. For a local runner, save the command and start it on your computer. Derive shows its key once.
 
@@ -45,23 +45,15 @@ an agent cancels its open jobs and removes its schedules. Its pages and reports 
 
 ## Choose a machine
 
-Each agent runs on one of two machines.
-
-| Machine | Where jobs run | Model |
+| Machine | Where work runs | What you need |
 |---|---|---|
-| `owner` | A computer you choose, running `derive runner serve` | A stored model account, or the Claude Code or Codex login already on that computer |
-| `derive` | A Derive sandbox for this agent that keeps its files between jobs | Always a stored model account |
+| **Your machine** | On the computer where you start the agent’s runner | A saved model account or a local Codex or Claude Code login |
+| **[Ortam](#run-an-owner-agent-on-ortam)** | In a persistent computer on your Linux server | A connected host and a saved model account |
+| **boat.dev** | In a managed cloud sandbox | A workspace Boat connection and a saved model account |
 
-**Owner machine.** The agent works on your laptop, a server, or a container you run. Jobs wait
-in the queue until a runner picks them up. This is the default, and it works in every
-workspace.
+Choose **Ortam** to give the agent its own persistent computer. You can create the agent before connecting a host. A recent check-in means the host is online. Tasks wait until the computer is ready.
 
-**Derive machine.** Derive starts a sandbox for the agent the first time a job needs it and
-stops it between jobs, so its files persist. There is nothing to start yourself, which suits
-scheduled and unattended work. Derive machines are
-only available in workspaces where they are turned on; elsewhere, creating one is refused with
-a message saying so. A Derive machine has no login of its own, so the agent needs a model
-account stored in Derive.
+Use `derive run` to send a task to any of the three. For interactive sessions with `derive code`, `derive attach` and `derive forward`, choose **boat.dev**. To join an Ortam computer, run the command in the agent’s **Settings** on the host.
 
 ## Connect company compute
 
@@ -163,7 +155,7 @@ Codex account (an API key, an OAuth token, or a pasted login file), or a shared 
 workspace. An agent can be assigned one account. When it has none, a job on an owner machine
 uses its creator's own account, then the workspace's shared one.
 
-When no account is stored at all, a runner on an owner machine uses whatever Claude Code or
+When no account is stored at all, a local runner uses whatever Claude Code or
 Codex login that computer already has, or a key in its environment. So a runner on your own
 laptop works with the login you already use. Pass `--no-local-login`, or set
 `RUNNER_LOCAL_LOGIN=0`, to require a stored account instead.
@@ -180,7 +172,7 @@ and the people it is shared with ask. Share it with someone as an editor and the
 work; as an owner they can also change its settings and who it is shared with. Only members of
 the workspace can be added.
 
-On a Derive machine, each job normally runs on the asker's own model account (or the shared
+On boat.dev, each job normally runs on the asker's own model account (or the shared
 one), and only on secrets that are the asker's or the workspace's. A teammate without an
 account cannot use your agent, and your personal secrets stay yours.
 
@@ -205,7 +197,7 @@ Open **Settings → Machines** in the workspace you want. Enter the code from yo
 
 The CLI prepares a clean computer with Git, Node, Derive, Claude Code and Codex. It starts a background service called `derive-ortam.service` and enables it to run after logout. You can pair the server before creating any agents. For self-hosted Derive, use `derive connect --server https://derive.example.com` with an address both the host and its guests can reach.
 
-In **New agent**, select **Your machine**, check **Run in an Ortam computer** and choose a saved model account. The host gives it a stopped copy with internet access and 4 GiB of RAM. Its first task starts it. Later tasks wake the same computer when needed. By default, you, workspace owners and people you invite can ask it to work.
+In **New agent**, select **Ortam** and choose a saved model account. The host gives it a stopped copy with internet access and 4 GiB of RAM. Its first task starts it. Later tasks wake the same computer when needed. By default, you, workspace owners and people you invite can ask it to work.
 
 Ask one agent to write `hello.txt` without selecting a repository. In its **Settings**, copy the computer's full `NAME@ID`. From the host, run
 
@@ -229,7 +221,7 @@ Finish any pending agent setup with CLI 0.9 before upgrading. The new host canno
 
 If a task has no confirmed result, check the task and files before retrying. An external action may have succeeded.
 
-Use this for trusted work. Anyone you invite can direct the agent. Files, tools and background processes can outlive a task. Deleting the agent doesn't delete its computer. A replacement with the same name won't reconnect. Existing agents with individual keys still use `runner serve`. Interactive `derive code` sessions require a Derive machine.
+Use this for trusted work. Anyone you invite can direct the agent. Files, tools and background processes can outlive a task. Deleting the agent doesn't delete its computer. A replacement with the same name won't reconnect. Existing agents with individual keys still use `runner serve`. Interactive `derive code` sessions require **boat.dev**.
 
 ### Keep a runner running
 
