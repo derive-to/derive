@@ -429,9 +429,12 @@ describe("the runner command", () => {
     }
   })
 
-  it("derive connect provisions two computers without starting idle guests", {
+  it.each([
+    "MISSING",
+    "REPLACED",
+  ])("derive connect provisions two computers without starting idle guests, then recovers with %s tools", {
     timeout: 45000,
-  }, async () => {
+  }, async (condition) => {
     const dir = mkdtempSync(join(tmpdir(), "derive-host-"))
     const trace = join(dir, "calls")
     const env = { HOME: dir, PATH: `${dir}:${process.env.PATH}`, TRACE: trace }
@@ -455,11 +458,16 @@ ${script}
       `
 test -z "\${DERIVE_TOKEN-}"
 case "$1" in
---version) echo "ortam \${ORTAM_TEST_VERSION:-0.19.0}" ;;
+--version) echo "ortam \${ORTAM_TEST_VERSION:-0.20.0}" ;;
 inspect) case "$2" in
   derive-ag_c@*) exit 1 ;;
   derive-ag_?@*) exit 0 ;;
   derive-tools-*@*)
+    if test "$2" = "\${REPLACED-}"; then
+      test "$3" = --live
+      printf '{"name":"%s","error":"replaced"}' "\${2%@*}"
+      exit 1
+    fi
     if test "$2" = "\${MISSING-}"; then
       test "$3" = --live
       printf '{"name":"%s","error":"missing"}' "\${2%@*}"
@@ -468,7 +476,17 @@ inspect) case "$2" in
   *) exit 2 ;;
  esac
  printf '{"name":"%s","state":"stopped","id":"%s"}' "\${2%@*}" "\${WRONG_ID:-${"b".repeat(32)}}" ;;
-save) test "$4" = --json; printf '{"name":"%s","id":"%s"}' "$3" "${"a".repeat(32)}" ;;
+save)
+  test "$4" = --request
+  test "\${#5}" = 64
+  test "$6" = --json
+  if test ! -f "$HOME/$3"; then
+    echo "$2 $5" >"$HOME/$3"
+    echo "created $3" >>"$TRACE"
+    if test "$3" = derive-ag_a; then exit 1; fi
+  fi
+  test "$(cat "$HOME/$3")" = "$2 $5"
+  printf '{"name":"%s","id":"%s"}' "$3" "${"a".repeat(32)}" ;;
 up) case "$2" in
   derive-tools-*@*) printf '{"name":"%s","id":"%s"}' "\${2%@*}" "\${2#*@}" ;;
   derive-tools-*) test "$*" = "up $2 --new --memory 4096 --internet --json"
@@ -612,7 +630,7 @@ esac`,
       rmSync(unit)
       const outdated = await execute(args, { ORTAM_TEST_VERSION: "0.18.0" })
       expect(outdated.status).toBe(1)
-      expect(outdated.output).toContain("Ortam 0.19")
+      expect(outdated.output).toContain("Ortam 0.20")
       expect(pairings).toBe(0)
       const other = `http://127.0.0.1:${previous.address().port}`
       const expires_at = new Date(Date.now() + 60000).toISOString()
@@ -663,8 +681,8 @@ esac`,
       expect((await execute(args)).status).toBe(0)
       expect(pairings).toBe(2)
       const original = JSON.parse(readFileSync(file, "utf8")).pin
-      const second = await runHost({ MISSING: original })
-      expect(second.status).toBe(1)
+      const second = await runHost({ [condition]: original })
+      expect(second.status, second.output).toBe(1)
       expect(second.output).toContain("job_x succeeded")
       expect(scans).toBe(6)
       expect(requests).toHaveLength(4)
@@ -673,7 +691,9 @@ esac`,
       for (const { id } of agents.slice(0, 2))
         expect(requests.filter((p) => p === `derive-${id}@${"a".repeat(32)}`)).toHaveLength(2)
       const calls = readFileSync(trace, "utf8")
-      expect(calls.match(/save derive-tools-[a-f0-9]+@b{32}/g)).toHaveLength(2)
+      expect(calls.match(/save derive-tools-[a-f0-9]+@b{32}/g)).toHaveLength(4)
+      expect(calls.match(/created derive-ag_a/g)).toHaveLength(1)
+      expect(calls.match(/created derive-ag_b/g)).toHaveLength(1)
       expect(calls.match(/up derive-tools-[a-f0-9]+ --new/g)).toHaveLength(1)
       expect(calls.match(/up derive-tools-[a-f0-9]+@b{32}/g)).toHaveLength(1)
       expect(calls).toContain("loginctl enable-linger")

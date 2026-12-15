@@ -1,7 +1,6 @@
 import { execFile, spawn } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { readFileSync } from "node:fs"
 import { setTimeout as delay } from "node:timers/promises"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
@@ -104,15 +103,19 @@ export async function prepare(installing, remember) {
 
 async function toolsState(pin) {
   checkToolsPin(pin)
-  const output = await ortam(["inspect", pin, "--live"]).catch((error) => {
+  let source
+  try {
+    source = JSON.parse(await ortam(["inspect", pin, "--live"]))
+  } catch (error) {
     if (error.output) {
       const result = JSON.parse(error.output)
-      if (result.error === "missing" && result.name === pin.split("@")[0]) return null
+      if (result.name === pin.split("@")[0]) {
+        if (result.error === "missing") return null
+        if (result.error === "replaced") return "replaced"
+      }
     }
     throw error
-  })
-  if (output === null) return null
-  const source = JSON.parse(output)
+  }
   if (`${source.name}@${source.id}` !== pin || !source.state)
     throw new Error(`Could not verify the Ortam tools computer ${pin}.`)
   return source.state
@@ -224,12 +227,11 @@ export async function runOnOrtam(cfg, flags, once) {
   }
 }
 
-export async function host(cfg, root) {
+export async function host(cfg) {
   if (process.env.RUNNER_MOCK === "1") throw new Error("Ortam runs real jobs. Remove RUNNER_MOCK.")
   const { server, workspaceId, creatorId, pin } = cfg
   if (!workspaceId || !creatorId) throw new Error("Finish setup with derive connect.")
   const active = new Set()
-  const verified = new Set()
   const scope = createHash("sha256")
     .update(JSON.stringify([server, workspaceId, creatorId]))
     .digest("hex")
@@ -238,35 +240,20 @@ export async function host(cfg, root) {
   async function serve({ id, computer }) {
     const name = `derive-${id}`
     if (!/^ag_[a-z0-9]+$/.test(id)) throw new Error("Invalid agent ID.")
-    const pending = join(root, `${scope}-${name}.pending`)
     if (!computer) {
-      if (existsSync(pending)) computer = readFileSync(pending, "utf8").trim()
-      else {
-        if (!pin || !(await toolsReady(pin)))
-          throw new Error("Tools computer missing. Run derive connect to rebuild it.")
-        try {
-          computer = await receipt(["save", pin, name], name)
-        } catch (e) {
-          throw new Error(
-            `${e.message} If the copy exists, verify it with ortam inspect ${name} --live before saving NAME@ID to ${pending}.`,
-          )
-        }
-        writeFileSync(pending, computer, { flag: "wx", mode: 0o600 })
-        console.log(`${id} on ${computer}`)
-      }
-    } else if (existsSync(pending)) unlinkSync(pending)
-    if (!pinPattern.test(computer) || !computer.startsWith(`${name}@`))
-      throw new Error("Unexpected Ortam computer.")
-    if (!verified.has(computer)) {
+      computer = await receipt(["save", pin, name, "--request", scope], name)
+      console.log(`${id} on ${computer}`)
+    } else {
+      if (!pinPattern.test(computer) || !computer.startsWith(`${name}@`))
+        throw new Error("Unexpected Ortam computer.")
       await ortam(["inspect", computer])
-      verified.add(computer)
     }
     return pull(new JobClient({ ...cfg, agentId: id }), computer)
   }
 
   const client = new JobClient(cfg)
-  const hasTools = await toolsReady(pin)
-  if (!hasTools) console.error("Tools computer missing. Run derive connect to rebuild it.")
+  if ((await toolsState(pin)) !== "stopped")
+    console.error("Tools computer unavailable. New agents need a stopped tools computer.")
   let ready = false
   for (;;) {
     const roster = await client.req("/v1/ortam/agents").catch((error) => {
@@ -278,7 +265,7 @@ export async function host(cfg, root) {
       console.error("Could not reach Derive. Reconnecting.")
     })
     if (roster && !Array.isArray(roster.agents)) throw new Error("Invalid Ortam agent list.")
-    if (roster && !ready && (hasTools || verified.size)) {
+    if (roster && !ready) {
       await run("systemd-notify", ["--ready"])
       ready = true
     }
