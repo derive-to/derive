@@ -30,6 +30,7 @@ import {
   accountUsable,
   askedLine,
   detailOf,
+  expectsCheckIn,
   firstLine,
   isScheduled,
   JOB_ICON,
@@ -51,7 +52,10 @@ const first = (name: string | undefined) => name?.trim().split(/\s+/)[0] || unde
 /** The one line that says why this agent's jobs will not start, or null when they will.
  *  `noAccount` is true only when the viewer can see that no model account would resolve. */
 export function warningFor(
-  agent: Pick<Agent, "paused" | "machine" | "seen_at" | "created_by" | "computer" | "ortam_host">,
+  agent: Pick<
+    Agent,
+    "paused" | "machine" | "seen_at" | "created_by" | "computer" | "ortam_host" | "ortam_managed"
+  >,
   names: Map<string, string>,
   noAccount = false,
   broken: string[] = [],
@@ -63,7 +67,7 @@ export function warningFor(
     return "Connect a model account in Settings to start Ortam tasks."
   if (noAccount && agent.machine === "derive")
     return "Connect a model account in Settings to start cloud tasks."
-  if (agent.machine === "derive") return null
+  if (!expectsCheckIn(agent)) return null
   const machine = machineName(agent, names, meId)
   if (agent.ortam_host && !agent.seen_at) return "Waiting for the Ortam host to pick up this agent."
   if (!agent.seen_at) return `${machine} has never connected. Tasks wait until it does.`
@@ -72,8 +76,8 @@ export function warningFor(
 }
 
 /** The machine's owner can fix a waiting task in one command; point them at it. */
-const canStartRunner = (agent: Pick<Agent, "machine" | "seen_at" | "created_by">, meId: string) =>
-  agent.machine === "owner" && agent.created_by === meId && !runnerRecent(agent.seen_at)
+const canStartRunner = (agent: Agent, meId: string) =>
+  expectsCheckIn(agent) && agent.created_by === meId && !runnerRecent(agent.seen_at)
 
 // The Tasks tab: what would stop the agent, any question waiting on a person, then every
 // task it has taken, newest first, one line each. The list's shape follows the agent's:

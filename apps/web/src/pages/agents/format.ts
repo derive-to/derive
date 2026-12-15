@@ -1,9 +1,9 @@
 import type { Agent, AgentTrigger, Job, JobDetail, JobStatus, ModelAccount } from "@/api"
 import { API_BASE } from "@/api"
 import type { IconName } from "@/components/icons"
-import { ownerMachineKey } from "@/lib/stuck-jobs"
+import { expectsCheckIn, type OwnerMachine, ownerMachineKey } from "@/lib/stuck-jobs"
 
-export { MACHINE_DOWN_MS, machineDown, stuckJobs } from "@/lib/stuck-jobs"
+export { expectsCheckIn, MACHINE_DOWN_MS, machineDown, stuckJobs } from "@/lib/stuck-jobs"
 
 // Words and grouping for the agent screens. Pure, so the three screens (home, one agent,
 // Settings › Machines) say the same thing about the same agent.
@@ -376,18 +376,17 @@ export function askedLine(job: Job): string | null {
   return since ? `Asked ${n} times since ${when(since)}` : `Asked ${n} times`
 }
 
-type OwnerMachine = Pick<Agent, "created_by" | "computer" | "ortam_host">
-
 export function ortamName(computer: string): string {
   const [name, id] = computer.split("@")
   return isOrtamPin(computer) ? `Ortam · ${name}@${id?.slice(0, 8)}` : "Ortam"
 }
 
 export function machineName(
-  { created_by, computer, ortam_host }: OwnerMachine,
+  { created_by, computer, ortam_host, ortam_managed }: OwnerMachine,
   names: Map<string, string>,
   meId?: string,
 ): string {
+  if (ortam_managed) return "Managed Ortam"
   const ortam = computer ? ortamName(computer) : ortam_host ? "Ortam host" : null
   if (created_by === meId) return ortam ?? "Your machine"
   const owner = ownerMachineName(created_by, names)
@@ -417,6 +416,7 @@ export function ownerMachines<A extends Agent>(agents: A[]): MachineGroup<A>[] {
         created_by: agent.created_by,
         computer: agent.computer,
         ortam_host: agent.ortam_host,
+        ortam_managed: agent.ortam_managed,
         agents: [],
         seenAt: null,
       }
@@ -469,8 +469,10 @@ export function groupAgents<A extends Agent>(
   const recent = (a: A) => lastWorked.get(a.id) ?? a.seen_at ?? a.created_at
   const byRecent = (x: A, y: A) => recent(y).localeCompare(recent(x))
   const derive = agents.filter((a) => a.machine === "derive").sort(byRecent)
-  const notSetUp = agents.filter((a) => a.machine === "owner" && !a.seen_at).sort(byRecent)
-  const machines = ownerMachines(agents.filter((a) => a.seen_at).sort(byRecent)).sort(
+  const notSetUp = agents.filter((a) => expectsCheckIn(a) && !a.seen_at).sort(byRecent)
+  const machines = ownerMachines(
+    agents.filter((a) => a.ortam_managed || a.seen_at).sort(byRecent),
+  ).sort(
     (x, y) =>
       Number(y.created_by === meId) - Number(x.created_by === meId) ||
       (y.seenAt ?? "").localeCompare(x.seenAt ?? ""),
@@ -535,7 +537,7 @@ export function detailOf(
   if (job.status === "queued" && agent.runtime?.phase === "failed")
     return "Sandbox setup did not finish. Derive will try again."
   if (job.status === "queued" && agent.paused) return "Resume this agent in Settings to start"
-  if (job.status === "queued" && agent.machine === "owner" && !runnerRecent(agent.seen_at)) {
+  if (job.status === "queued" && expectsCheckIn(agent) && !runnerRecent(agent.seen_at)) {
     const machine = machineName(agent, names, meId).replace(/^Your/, "your")
     return agent.seen_at
       ? `Waiting for ${machine}, last seen ${when(agent.seen_at)}`

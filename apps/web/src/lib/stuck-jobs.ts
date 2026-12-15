@@ -6,12 +6,15 @@ import type { Agent, Job } from "@/api"
 /** A runner silent for a day is down, not between polls: its waiting tasks go to the Inbox. */
 export const MACHINE_DOWN_MS = 24 * 3_600_000
 
+export const expectsCheckIn = (agent: Pick<Agent, "machine" | "ortam_managed">) =>
+  agent.machine === "owner" && !agent.ortam_managed
+
 /** An agent on its owner's machine whose runner has never polled, or not for a day. */
 export const machineDown = (
-  agent: Pick<Agent, "machine" | "seen_at">,
+  agent: Pick<Agent, "machine" | "seen_at" | "ortam_managed">,
   now: number = Date.now(),
 ): boolean =>
-  agent.machine === "owner" &&
+  expectsCheckIn(agent) &&
   (!agent.seen_at || now - new Date(agent.seen_at).getTime() > MACHINE_DOWN_MS)
 
 /** The queued tasks nothing will pick up: their agent's machine is down. */
@@ -26,10 +29,14 @@ export const stuckJobs = (jobs: Job[], agents: Agent[], now: number = Date.now()
 /** The list's agents carry `can_manage`; a bare Agent (one agent's page) does not. */
 type Roster = Agent & { can_manage?: boolean }
 
-export const ownerMachineKey = (agent: Pick<Agent, "created_by" | "computer" | "ortam_host">) =>
-  [agent.created_by ?? "nobody", agent.computer ?? (agent.ortam_host ? "ortam" : null)]
-    .filter(Boolean)
-    .join(":")
+export type OwnerMachine = Pick<Agent, "created_by" | "computer" | "ortam_host" | "ortam_managed">
+
+export const ownerMachineKey = (agent: OwnerMachine) =>
+  agent.ortam_managed
+    ? "managed-ortam"
+    : [agent.created_by ?? "nobody", agent.computer ?? (agent.ortam_host ? "ortam" : null)]
+        .filter(Boolean)
+        .join(":")
 
 export type StuckRows = {
   /** The viewer's own machines: one row each, holding every agent and task waiting on it. */

@@ -61,16 +61,18 @@ function Machines({ agents, names }: { agents: Agent[]; names: Map<string, strin
                 detail={<AgentLinks agents={machine.agents} />}
               />
               <Meta>
-                <Machine
-                  mark={{
-                    on: runnerRecent(machine.seenAt),
-                    label: machine.seenAt
-                      ? `Last seen ${when(machine.seenAt)}`
-                      : machine.ortam_host
-                        ? "Waiting for agent check-in"
-                        : "Never connected",
-                  }}
-                />
+                {!machine.ortam_managed && (
+                  <Machine
+                    mark={{
+                      on: runnerRecent(machine.seenAt),
+                      label: machine.seenAt
+                        ? `Last seen ${when(machine.seenAt)}`
+                        : machine.ortam_host
+                          ? "Waiting for agent check-in"
+                          : "Never connected",
+                    }}
+                  />
+                )}
               </Meta>
             </div>
           ))}
@@ -127,6 +129,14 @@ function OrtamSetup() {
           void connection.refetch()
         }}
       />
+    )
+  if (connection.data.managed)
+    return (
+      <p className="text-sm text-muted-foreground">
+        Your Ortam agents in{" "}
+        <span data-testid="machines-ortam-workspace">{workspaceDisplayName(workspace)}</span> run on
+        a managed host. You don’t need to connect a machine.
+      </p>
     )
   const { host } = connection.data
   if (!host && workspace.role !== "editor" && workspace.role !== "owner")
