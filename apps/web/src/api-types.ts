@@ -1536,7 +1536,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create an agent. Ortam hosts use your login instead of an agent key. */
+        /** Create an agent. Ortam agents run on your connected host. */
         post: {
             parameters: {
                 query?: never;

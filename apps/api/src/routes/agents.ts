@@ -616,7 +616,7 @@ export const agentRoutes = (ctx: AppContext) => {
       method: "post",
       path: "/v1/agents",
       tags: ["Agents"],
-      summary: "Create an agent. Ortam hosts use your login instead of an agent key.",
+      summary: "Create an agent. Ortam agents run on your connected host.",
       request: {
         body: { required: true, content: { "application/json": { schema: CreateAgentInput } } },
       },
@@ -1099,7 +1099,7 @@ export const agentRoutes = (ctx: AppContext) => {
     async (c) => {
       const target = await meta.getAgent(c.req.param("id"))
       if (!target || !(await managerOf(c, target))) return bail(fail(c, 404, "agent not found"))
-      if (target.ortam_host) return bail(fail(c, 409, "An Ortam host uses its creator's login."))
+      if (target.ortam_host) return bail(fail(c, 409, "Manage this host in Settings → Machines."))
       const org = target.org_id
       // Same mint shape as registration; only the hash is stored. Identity, role,
       // hosting, and attribution are untouched — rotation is a credential event,
