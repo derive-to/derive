@@ -195,7 +195,7 @@ by the creator.
 
 Connect a Linux server once. Each Ortam agent you create in that workspace gets its own persistent computer. Other workspace members connect their own hosts. You can close the terminal after setup.
 
-Use a trusted Linux server with [Ortam](https://github.com/mertozgun/nano-ortam/releases) 0.20 or later, a Debian base image, Derive CLI 0.10 or later and systemd user services. Run this as the user who runs Ortam.
+Use a trusted Linux server with [Ortam](https://github.com/mertozgun/nano-ortam/releases) 0.21 or later, a Debian base image, Derive CLI 0.11 or later and systemd user services. Run this as the user who runs Ortam.
 
 ```bash
 derive connect
@@ -218,6 +218,8 @@ ortam exec NAME@ID
 Closing your shell leaves the computer running. To release memory, pause the agent, wait for work to finish, run `ortam suspend NAME@ID`, then resume the agent in Derive. Nothing suspends it automatically.
 
 **Disconnecting.** In **Settings → Machines**, choose **Disconnect** to stop new work. This leaves existing computers intact. A task already running may finish. To reconnect, run `derive connect` on a host with access to the same Ortam storage and approve it in the same workspace.
+
+The connector calls the Ortam API locally. You don’t need an HTTP listener or an API token.
 
 Finish any pending agent setup with CLI 0.9 before upgrading. The new host cannot recover a copy made without a request key.
 
