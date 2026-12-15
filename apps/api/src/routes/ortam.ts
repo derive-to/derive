@@ -4,8 +4,10 @@ import { OpenAPIHono, z } from "@hono/zod-openapi"
 import type { Context } from "hono"
 import type { BlankEnv } from "hono/types"
 import type { AppContext } from "../context"
+import { agentWritesOff } from "../lib/agent-writes"
 import { mintToken, sha256 } from "../lib/crypto"
 import { fail, readJson } from "../lib/http"
+import { needsScheduledJob, scheduleWindows } from "../lib/schedule"
 
 const publicHost = (host: OrtamHost | null) =>
   host && { id: host.id, name: host.name, seen_at: host.seen_at }
@@ -135,12 +137,26 @@ export function ortamRoutes(
   app.get("/agents", async (c) => {
     const host = await requireOrtamHost(c)
     if (host instanceof Response) return host
-    if (!host.seen_at || Date.now() - Date.parse(host.seen_at) > 60_000)
-      await meta.touchOrtamHost(host.id, new Date().toISOString())
-    const agents = (await meta.listAgents(host.org_id))
-      .filter((agent) => owns(host, agent))
-      .map(({ id, computer }) => ({ id, computer }))
-    return c.json({ agents })
+    const now = new Date()
+    if (!host.seen_at || now.getTime() - Date.parse(host.seen_at) > 60_000)
+      await meta.touchOrtamHost(host.id, now.toISOString())
+    const work = await meta.listOrtamWork(
+      host.org_id,
+      host.user_id,
+      now.toISOString(),
+      !(await agentWritesOff(meta, host.org_id)),
+    )
+    const agents = new Map<string, { id: string; computer: string | null }>()
+    const scheduleWindow = scheduleWindows(now)
+    for (const row of work) {
+      if (agents.has(row.id)) continue
+      if (row.cron !== null) {
+        const window = scheduleWindow(row)
+        if (!window || !needsScheduledJob(window, row)) continue
+      }
+      agents.set(row.id, { id: row.id, computer: row.computer })
+    }
+    return c.json({ agents: [...agents.values()] })
   })
 
   app.post("/agents/:id/pull", async (c) => {

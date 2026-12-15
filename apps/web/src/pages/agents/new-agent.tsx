@@ -23,11 +23,9 @@ import { useApiMutation } from "@/lib/use-api-mutation"
 import { useDocumentTitle } from "@/lib/use-document-title"
 import { AskPanel } from "@/pages/artifact/ask-panel"
 import { AccountDialog, accountLabel, accountStatus } from "../settings/accounts-section"
-import { accountUsable, modelChoices, runnerCommand } from "./format"
+import { accountUsable, modelChoices, runnerCommand, runnerRecent } from "./format"
 import { Segmented } from "./rows"
 
-// "Coding" is the agent `derive code` looks for: each task gets its own machine, so a person
-// can run many sessions at once, and it does not start a task on creation.
 const EXAMPLES = [
   {
     name: "Coding",
@@ -100,6 +98,10 @@ export function NewAgent() {
   const cloud = target === "derive"
   const ortam = target === "ortam"
   const host = useQuery({ ...ortamHostQuery(), enabled: ortam, refetchOnWindowFocus: true })
+  const changedWorkspace =
+    host.data && workspace.data && host.data.workspace_id !== workspace.data.id
+  const connected = host.data?.host
+  const online = connected && runnerRecent(connected.seen_at)
   const requiresAccount = cloud || ortam
   const [account, setAccount] = useState("")
   const [runner, setRunner] = useState<string | null>(null)
@@ -128,10 +130,9 @@ export function NewAgent() {
   const provider = (chosen?.provider ?? selected) === "codex" ? "codex" : "claude-code"
   const duplicate =
     !created.current && agents.data?.some((a) => a.name.toLowerCase() === name.trim().toLowerCase())
-  const changedWorkspace =
-    host.data && workspace.data && host.data.workspace_id !== workspace.data.id
   const ready =
-    (!ortam || !changedWorkspace) &&
+    !changedWorkspace &&
+    (!ortam || (!host.isPending && !!workspace.data)) &&
     (!cloud || runtime.data?.enabled) &&
     !agents.isPending &&
     !accounts.isPending &&
@@ -142,7 +143,8 @@ export function NewAgent() {
     !writing &&
     !connectingPlan
 
-  function chooseTarget(next: typeof target) {
+  function chooseTarget(next: string) {
+    if (next !== "owner" && next !== "ortam" && next !== "derive") return
     setTarget(next)
     if (!chosen) {
       setAccount("")
@@ -383,66 +385,62 @@ export function NewAgent() {
             <span>Machine</span>
             <Segmented
               testId="new-agent-machine"
-              value={cloud ? "derive" : "owner"}
+              value={target}
               disabled={create.isPending}
-              onChange={(v) => chooseTarget(v === "derive" ? "derive" : "owner")}
+              onChange={chooseTarget}
               options={[
                 { value: "owner", label: "Your machine" },
+                { value: "ortam", label: "Ortam" },
                 { value: "derive", label: "boat.dev", disabled: !runtime.data?.enabled },
               ]}
             />
-            {!cloud && (
-              <>
-                <label className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    data-testid="new-agent-ortam"
-                    checked={ortam}
-                    disabled={create.isPending}
-                    onChange={(e) => chooseTarget(e.target.checked ? "ortam" : "owner")}
-                  />
-                  Run in an Ortam computer
-                </label>
-                {ortam && changedWorkspace ? (
-                  <p role="alert">Your workspace changed. Reload before creating an agent.</p>
-                ) : ortam ? (
-                  <p data-testid="new-agent-host" className="text-muted-foreground wrap-anywhere">
-                    {host.data?.host
-                      ? `This agent will run on ${host.data.host.name} in its own computer. `
-                      : host.data
-                        ? "You can create this agent now. Tasks wait until you connect a Linux host. "
-                        : null}
-                    Choose a saved model account. You, workspace owners and people you invite can
-                    ask it to work.{" "}
-                    <Link
-                      to="/settings/$section"
-                      params={{ section: "machines" }}
-                      target="_blank"
-                      rel="noopener"
-                      data-testid="new-agent-host-settings"
-                      className="underline"
-                    >
-                      {host.data?.host ? "Manage host" : "Connect an Ortam host"}
-                    </Link>
-                  </p>
-                ) : (
-                  <p className="text-muted-foreground">
-                    After creation, run the command on your machine. Tasks wait until the runner
-                    starts.
-                  </p>
-                )}
-              </>
+            {changedWorkspace ? (
+              <p role="alert">Your workspace changed. Reload before creating an agent.</p>
+            ) : ortam && workspace.isError && !workspace.data ? (
+              <p role="alert">Couldn’t load your workspace. Reload before creating an agent.</p>
+            ) : ortam ? (
+              <p data-testid="new-agent-host" className="text-muted-foreground wrap-anywhere">
+                {host.isPending
+                  ? "Checking your Ortam host…"
+                  : host.isError
+                    ? "Couldn’t check your Ortam host."
+                    : connected
+                      ? online
+                        ? `${connected.name} checked in recently. Tasks wait until the agent’s computer is ready.`
+                        : `Tasks will wait for ${connected.name} to check in.`
+                      : "Create the agent now. Tasks will wait until you connect a host."}{" "}
+                <Link
+                  to="/settings/$section"
+                  params={{ section: "machines" }}
+                  target="_blank"
+                  rel="noopener"
+                  data-testid="new-agent-host-settings"
+                  className="underline"
+                >
+                  {connected || host.isPending || host.isError
+                    ? "Manage host"
+                    : "Connect an Ortam host"}
+                </Link>
+              </p>
+            ) : cloud ? (
+              <p className="text-muted-foreground">
+                Boat manages the sandbox. Choose this for interactive sessions with{" "}
+                <code>derive code</code>.
+              </p>
+            ) : (
+              <p className="text-muted-foreground">
+                After creating the agent, run its command on your computer to pick up tasks.
+              </p>
             )}
-            {!ortam && runtime.data && !runtime.data.enabled && (
+            {target === "owner" && runtime.data && !runtime.data.enabled && (
               <p className="text-sm text-muted-foreground">
-                To run in the cloud,{" "}
                 <Link
                   to="/settings/$section"
                   params={{ section: "sources" }}
                   data-testid="new-agent-connect-compute"
                   className="underline"
                 >
-                  connect boat.dev
+                  Connect boat.dev
                 </Link>
               </p>
             )}
@@ -619,7 +617,11 @@ export function NewAgent() {
             >
               {cloud && start ? "Let’s go" : "Create agent"}
             </Button>
-            {cloud && <span className="text-sm text-muted-foreground">Runs on boat.dev</span>}
+            {ortam && (
+              <span className="text-sm text-muted-foreground">
+                You, workspace owners and people you invite can run tasks.
+              </span>
+            )}
           </div>
         </form>
         {connectingPlan && (
