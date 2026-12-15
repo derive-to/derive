@@ -187,6 +187,7 @@ export const PERF_INDEXES: string[] = [
   `CREATE INDEX IF NOT EXISTS domain_artifact ON domain (artifact_id)`,
   `CREATE INDEX IF NOT EXISTS comment_artifact_state ON comment (artifact_id, state)`,
   `CREATE INDEX IF NOT EXISTS report_state ON report (state, created_at)`,
+  `CREATE INDEX IF NOT EXISTS audit_workspace ON audit_log (org_id, created_at, id)`,
   `CREATE INDEX IF NOT EXISTS audit_artifact ON audit_log (artifact_id, created_at)`,
   // The operator's model timings read the newest @Derive answers across every job
   // (listRecentAgentJobMessages). The table's own index is keyed on job_id first, so it cannot

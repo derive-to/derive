@@ -1,5 +1,6 @@
-import { DERIVE_AGENT_ID } from "@derive/core"
+import { DERIVE_AGENT_ID, MODERATION_ACTIONS } from "@derive/core"
 import { defineModel } from "derive-dashboards/core"
+import { auditEvents } from "../lib/workspace-audit"
 
 /** Every source below that hangs off an artifact reaches its workspace and its rule through it. */
 const throughArtifact = {
@@ -387,6 +388,52 @@ export const dashboardsModel = defineModel({
         person: text("person", "Person"),
         act: text("act", "Did"),
         createdAt: published("When"),
+      },
+    },
+    // The audit log is independent of artifact visibility. Never project a public reporter's
+    // IP, a moderation note or artifact content into the workspace dashboard.
+    audit: {
+      in: "main",
+      sql: `
+        SELECT id, org_id, action, created_at,
+          CASE WHEN action = 'report' THEN 'Anonymous' ELSE actor END AS actor,
+          CASE WHEN action IN ('${MODERATION_ACTIONS.join("', '")}')
+            THEN coalesce(artifact_id, 'Artifact') ELSE coalesce(detail, '') END AS detail,
+          to_char(created_at::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.MS "UTC"') AS stamp
+        FROM audit_log`,
+      key: ["id"],
+      time: "createdAt",
+      drill: { prefer: ["action", "actor", "category"] },
+      tenant: { columns: { org: "org_id" } },
+      policy: { rules: [{ when: { roles: ["owner"] }, allow: "all" }] },
+      noun: { one: "event", other: "events" },
+      measures: { count: { kind: "count", merge: "sum", label: "Events" } },
+      dimensions: {
+        id: { ...text("id", "Event"), drill: false },
+        actor: text("actor", "Actor"),
+        category: labelled(
+          "action",
+          Object.entries(auditEvents).map(([key, [area]]) => [[key], area]),
+          "Other",
+          "Category",
+        ),
+        action: labelled(
+          "action",
+          Object.entries(auditEvents).map(([key, [, label]]) => [[key], label]),
+          "Other",
+          "Action",
+        ),
+        detail: { ...text("detail", "Details"), drill: false },
+        timestamp: { ...text("stamp", "Time"), drill: false },
+        createdAt: published("When"),
+      },
+      records: {
+        title: "action",
+        order: [
+          ["createdAt", "desc"],
+          ["id", "desc"],
+        ],
+        columns: ["action", "actor", "detail", "createdAt"],
       },
     },
     member: {

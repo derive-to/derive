@@ -4,6 +4,7 @@ import { deriveDashboards } from "derive-dashboards"
 import type { Viewer } from "derive-dashboards/core"
 import { trustedWebOrigins } from "../auth-config"
 import { AGENTS } from "./agents"
+import { AUDIT } from "./audit"
 import { HEALTH } from "./health"
 import { dashboardsModel } from "./model"
 import { PUBLISHING } from "./publishing"
@@ -33,10 +34,18 @@ export const createDashboards = ({ meta, trustedOrigins, secret }: DashboardsHos
     ...(secret === undefined ? {} : { secret }),
     viewer: (request) => viewers.get(request) ?? null,
     access: {
-      // Every member views; a seat that may publish edits and makes dashboards; owners manage.
-      can: (viewer, verb) => {
+      // Outside the audit log, members view, publishers edit and owners manage.
+      can: (viewer, verb, resource) => {
         const role = viewer.roles?.[0] as Role | undefined
         if (!role) return false
+        // Gate the data as well as the built-in. Free queries, copies and drills share this rule.
+        if (
+          (resource.kind === "dashboard" && resource.id === `default:${AUDIT.key}`) ||
+          (resource.kind === "source" && resource.id === "audit") ||
+          (resource.kind === "member" && resource.id.startsWith("audit.")) ||
+          (resource.kind === "records" && resource.source === "audit")
+        )
+          return roleAllows(role, "manage")
         if (verb === "view") return true
         return roleAllows(role, verb === "manage" ? "manage" : "publish")
       },
@@ -52,7 +61,7 @@ export const createDashboards = ({ meta, trustedOrigins, secret }: DashboardsHos
     drill: true,
     connections: { main: backend.connection },
     database: backend.store,
-    dashboards: [PUBLISHING, READING, AGENTS, HEALTH],
+    dashboards: [PUBLISHING, READING, AGENTS, HEALTH, AUDIT],
   })
   return {
     server,

@@ -17,6 +17,12 @@ import { standDownMember } from "../lib/jobs"
 import { resolveUserRef } from "../lib/resolve-user"
 import { syncSeats } from "../lib/seats"
 import { armInviteAdmission } from "../lib/signup-policy"
+import {
+  auditEvents,
+  changedSettings,
+  invitationDetail,
+  workspaceAudit,
+} from "../lib/workspace-audit"
 import { ArtifactMember, BrandprintSchema, roleEnum } from "../schemas"
 import { enqueueChannelDelivery } from "../webhooks"
 
@@ -40,6 +46,7 @@ export const workspaceRoutes = (ctx: AppContext) => {
     blockCopy,
   } = ctx
   const { privateOwnerId, oauthGrant, inviteLimiter, limited } = ctx
+  const audit = workspaceAudit(ctx)
   const billing = deps.billing
   const app = new OpenAPIHono<BlankEnv>()
 
@@ -192,6 +199,63 @@ export const workspaceRoutes = (ctx: AppContext) => {
     },
   )
 
+  // Even an operator sees only this workspace here. Public report IPs and free-form
+  // moderation notes stay in the separate moderation API.
+  app.openapi(
+    createRoute({
+      method: "get",
+      path: "/v1/workspace/audit",
+      tags: ["Workspace"],
+      summary: "The latest 200 workspace events or one event by id (Admin only).",
+      request: { query: z.object({ id: z.string().min(1).optional() }) },
+      responses: {
+        200: {
+          description: "Workspace events, newest first.",
+          content: {
+            "application/json": {
+              schema: z.object({
+                events: z.array(
+                  z
+                    .object({
+                      id: z.string(),
+                      category: z.string(),
+                      action: z.string(),
+                      actor: z.string(),
+                      actor_id: z.string().nullable(),
+                      detail: z.string(),
+                      created_at: z.string(),
+                    })
+                    .openapi("WorkspaceEvent"),
+                ),
+              }),
+            },
+          },
+        },
+      },
+    }),
+    async (c) => {
+      const org = await requireWorkspace(c, "manage")
+      if (org instanceof Response) return bail(org)
+      const { id } = c.req.valid("query")
+      const rows = await meta.listAuditLog(org, { id, limit: 200 })
+      return c.json({
+        events: rows.map((row) => {
+          const [category, action] = auditEvents[row.action]
+          return {
+            id: row.id,
+            category,
+            action,
+            actor: row.action === "report" ? "Anonymous" : row.actor,
+            actor_id: row.actor_id,
+            detail:
+              category === "Moderation" ? (row.artifact_id ?? "Artifact") : (row.detail ?? ""),
+            created_at: row.created_at,
+          }
+        }),
+      })
+    },
+  )
+
   // Rename the workspace (Admin only).
   app.openapi(
     createRoute({
@@ -215,7 +279,15 @@ export const workspaceRoutes = (ctx: AppContext) => {
       )
       if (b instanceof Response) return bail(b)
       const name = b.name.trim().slice(0, 80)
+      const previous = await meta.getWorkspace(org)
       const ws = await meta.setWorkspace(org, name)
+      if (previous?.name !== ws.name)
+        await audit.record(
+          c,
+          org,
+          "workspace_renamed",
+          previous ? `${previous.name} → ${ws.name}` : ws.name,
+        )
       return c.json({ name: ws.name })
     },
   )
@@ -264,6 +336,7 @@ export const workspaceRoutes = (ctx: AppContext) => {
         user_id: user.id,
         role: b.role,
       })
+      await audit.member(c, org, user, existing?.role, b.role)
       await syncSeats({ meta, billing }, org)
       return c.json(
         {
@@ -311,6 +384,7 @@ export const workspaceRoutes = (ctx: AppContext) => {
       const gated = await seatGrantGate(c, org, b.role, existing.role)
       if (gated) return bail(gated)
       await meta.setMembership({ id: existing.id, org_id: org, user_id: userId, role: b.role })
+      await audit.member(c, org, userId, existing.role, b.role)
       await syncSeats({ meta, billing }, org)
       return c.json({ user_id: userId, role: b.role })
     },
@@ -353,6 +427,7 @@ export const workspaceRoutes = (ctx: AppContext) => {
         )
       }
       await meta.removeMembership(org, userId)
+      await audit.member(c, org, userId, existing.role)
       // What they started here stops, and everyone waiting on it is told.
       await standDownMember({ meta, bus: ctx.backplane, announce: ctx.announceJob }, org, userId)
       await syncSeats({ meta, billing }, org)
@@ -403,6 +478,7 @@ export const workspaceRoutes = (ctx: AppContext) => {
           user_id: existingId,
           role: b.role,
         })
+        await audit.member(c, org, user, existingMembership?.role, b.role)
         await syncSeats({ meta, billing }, org)
         if (user.email) await meta.deletePendingInvitationsFor(org, user.email.toLowerCase())
         return c.json(
@@ -441,6 +517,7 @@ export const workspaceRoutes = (ctx: AppContext) => {
         invited_by: me?.id ?? null,
         expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
       })
+      await audit.record(c, org, "invite_created", invitationDetail(invite))
       const acceptUrl = `${deps.baseUrl.replace(/\/$/, "")}/invite/${token}`
       // Best-effort email through the retrying outbox; the returned link is the fallback.
       const ws = await meta.getWorkspace(org)
@@ -522,6 +599,7 @@ export const workspaceRoutes = (ctx: AppContext) => {
         invited_by: inviter?.id ?? null,
         expires_at: new Date(Date.now() + INVITE_TTL_MS).toISOString(),
       })
+      await audit.record(c, org, "invite_resent", invitationDetail(replacement))
       const acceptUrl = `${deps.baseUrl.replace(/\/$/, "")}/invite/${token}`
       const ws = await meta.getWorkspace(org)
       await enqueueChannelDelivery(
@@ -555,7 +633,11 @@ export const workspaceRoutes = (ctx: AppContext) => {
     async (c) => {
       const org = await requireWorkspace(c, "manage")
       if (org instanceof Response) return bail(org)
+      const invite = (await meta.listPendingInvitations(org)).find(
+        (item) => item.id === c.req.param("id"),
+      )
       await meta.deleteInvitation(c.req.param("id"), org)
+      if (invite) await audit.record(c, org, "invite_revoked", invitationDetail(invite))
       return c.body(null, 204)
     },
   )
@@ -631,6 +713,7 @@ export const workspaceRoutes = (ctx: AppContext) => {
           user_id: me.id,
           role: inv.role,
         })
+        await audit.record(c, inv.org_id, "invite_accepted", invitationDetail(inv))
         await syncSeats({ meta, billing }, inv.org_id)
       }
       return c.json({ org_id: inv.org_id, role: existing?.role ?? inv.role })
@@ -745,6 +828,8 @@ export const workspaceRoutes = (ctx: AppContext) => {
           fail(c, 402, blockCopy.white_label.message, { code: blockCopy.white_label.code }),
         )
       await meta.setOrgSettings(org, next)
+      const changes = changedSettings(cur, next)
+      if (changes) await audit.record(c, org, "settings_changed", changes)
       return c.json(next)
     },
   )
@@ -848,6 +933,7 @@ export const workspaceRoutes = (ctx: AppContext) => {
       const id = newId("ws")
       await meta.setWorkspace(id, name)
       await meta.setMembership({ id: newId("m"), org_id: id, user_id: me.id, role: "owner" })
+      await audit.record(c, id, "workspace_created", name)
       setWsCookie(c, id)
       return c.json({ id, name, role: "owner" as const, personal: false }, 201)
     },

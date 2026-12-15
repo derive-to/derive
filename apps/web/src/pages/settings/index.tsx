@@ -5,7 +5,7 @@ import { PageShell } from "@/components/shared/page-shell"
 import { Eyebrow } from "@/components/shared/section-eyebrow"
 import { Badge } from "@/components/ui/badge"
 import { useAuth } from "@/ctx"
-import { billingQuery, modelLibraryQuery, reportsQuery } from "@/lib/queries"
+import { billingQuery, modelLibraryQuery, reportsQuery, workspacesQuery } from "@/lib/queries"
 import { useDocumentTitle } from "@/lib/use-document-title"
 import { ProfileSection } from "./profile-section"
 import { SettingsListSkeleton } from "./settings-list-skeleton"
@@ -18,6 +18,7 @@ const AppearanceSection = lazyRouteComponent(
   () => import("./appearance-section"),
   "AppearanceSection",
 )
+const AuditSection = lazyRouteComponent(() => import("./audit-section"), "AuditSection")
 const BillingSection = lazyRouteComponent(() => import("./billing-section"), "BillingSection")
 const BrandprintSettings = lazyRouteComponent(
   () => import("./brandprint-settings"),
@@ -65,6 +66,7 @@ const SECTIONS: { id: string; label: string; group: (typeof GROUP_ORDER)[number]
   { id: "appearance", label: "Appearance", group: "You" },
   { id: "general", label: "General", group: "Workspace" },
   { id: "members", label: "Members", group: "Workspace" },
+  { id: "audit", label: "Audit log", group: "Workspace" },
   { id: "billing", label: "Billing", group: "Workspace" },
   { id: "machines", label: "Machines", group: "Workspace" },
   { id: "sources", label: "Sources", group: "Workspace" },
@@ -98,6 +100,11 @@ export function Settings() {
   // surface that could ever create the second one.
   const { data: library } = useQuery({ ...modelLibraryQuery(), enabled: !!me })
   const { data: billing } = useQuery({ ...billingQuery(), enabled: !!me })
+  const { data: workspaces, isPending: loadingWorkspace } = useQuery({
+    ...workspacesQuery(),
+    enabled: !!me,
+  })
+  const workspace = workspaces?.workspaces.find((w) => w.id === workspaces.active)
   const isOperator = !!library
   const { section } = route.useParams()
   const nav = route.useNavigate()
@@ -115,13 +122,15 @@ export function Settings() {
   // caller runs this deployment; Reports is surfaced only while open
   // ones exist. Billing appears only when explicitly enabled by the deployment.
   const shown = (id: string) =>
-    id === "billing"
-      ? billing?.enabled === true
-      : id === "models"
-        ? isOperator
-        : id === "reports"
-          ? hasReports
-          : true
+    id === "audit"
+      ? workspace?.role === "owner"
+      : id === "billing"
+        ? billing?.enabled === true
+        : id === "models"
+          ? isOperator
+          : id === "reports"
+            ? hasReports
+            : true
 
   const groups: SettingsNavGroup[] = GROUP_ORDER.map((label) => ({
     label,
@@ -143,7 +152,8 @@ export function Settings() {
   // report clears, or a hand-typed path) — fall back to Profile so the pane never
   // strands blank.
   const ids = groups.flatMap((g) => g.items.map((i) => i.id))
-  const active = ids.includes(section) ? section : "profile"
+  const active =
+    ids.includes(section) || (section === "audit" && loadingWorkspace) ? section : "profile"
   const select = (id: string) => nav({ to: "/settings/$section", params: { section: id } })
 
   return (
@@ -170,6 +180,12 @@ export function Settings() {
               {active === "general" && <GeneralSection />}
               {active === "machines" && <MachinesSection />}
               {active === "members" && <MembersSection meId={me.id} />}
+              {active === "audit" &&
+                (workspace ? (
+                  <AuditSection workspaceId={workspace.id} />
+                ) : (
+                  <SettingsListSkeleton />
+                ))}
               {active === "billing" && <BillingSection />}
               {active === "sources" && <SourcesSection />}
               {active === "brandprint" && <BrandprintSettings />}

@@ -1179,6 +1179,42 @@
           "members"
         ]
       },
+      "WorkspaceEvent": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "actor_id": {
+            "type": "string",
+            "nullable": true
+          },
+          "detail": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "category",
+          "action",
+          "actor",
+          "actor_id",
+          "detail",
+          "created_at"
+        ]
+      },
       "InviteResult": {
         "anyOf": [
           {
@@ -6335,6 +6371,48 @@
                   },
                   "required": [
                     "name"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/workspace/audit": {
+      "get": {
+        "tags": [
+          "Workspace"
+        ],
+        "summary": "The latest 200 workspace events or one event by id (Admin only).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "id",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Workspace events, newest first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "events": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WorkspaceEvent"
+                      }
+                    }
+                  },
+                  "required": [
+                    "events"
                   ]
                 }
               }

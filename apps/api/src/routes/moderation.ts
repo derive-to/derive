@@ -1,4 +1,4 @@
-import { newId } from "@derive/core"
+import { MODERATION_ACTIONS, newId } from "@derive/core"
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi"
 import type { BlankEnv } from "hono/types"
 import type { AppContext } from "../context"
@@ -35,7 +35,7 @@ export const moderationRoutes = (ctx: AppContext) => {
       id: z.string(),
       org_id: z.string(),
       action: z
-        .enum(["report", "takedown", "reinstate", "dismiss"])
+        .enum(MODERATION_ACTIONS)
         .describe("What happened: report filed, takedown, reinstate, or dismiss"),
       artifact_id: z
         .string()
@@ -148,7 +148,8 @@ export const moderationRoutes = (ctx: AppContext) => {
     async (c) => {
       if (!(await workspaceCan(c, "manage"))) return bail(fail(c, 403, "forbidden"))
       const scope = (await isSuperAdmin(c)) ? undefined : await activeWorkspace(c)
-      return c.json({ audit: await meta.listAuditLog(scope, { limit: 200 }) })
+      const entries = await meta.listAuditLog(scope, { actions: MODERATION_ACTIONS, limit: 200 })
+      return c.json({ audit: entries.map(({ actor_id: _, ...entry }) => entry) })
     },
   )
 
@@ -178,7 +179,7 @@ export const moderationRoutes = (ctx: AppContext) => {
       // Admin only within their own workspace.
       if (!artifact || (!(await isSuperAdmin(c)) && artifact.org_id !== org))
         return bail(fail(c, 404, "not found"))
-      const who = (await actingUser(c))?.name ?? "owner"
+      const who = await actingUser(c)
       const b = await readJson(c, z.object({ note: z.unknown().optional() }))
       if (b instanceof Response) return bail(b)
       // One atomic step: tombstone the artifact, resolve every open report against
@@ -193,7 +194,8 @@ export const moderationRoutes = (ctx: AppContext) => {
           org_id: artifact.org_id,
           action: "takedown",
           artifact_id: artifact.id,
-          actor: who,
+          actor: who?.name ?? "owner",
+          actor_id: who?.id ?? null,
           detail: str(b.note) ?? null,
         },
       })
@@ -224,14 +226,15 @@ export const moderationRoutes = (ctx: AppContext) => {
       const artifact = await meta.getByShortId(c.req.param("shortId"))
       if (!artifact || (!(await isSuperAdmin(c)) && artifact.org_id !== org))
         return bail(fail(c, 404, "not found"))
-      const who = (await actingUser(c))?.name ?? "owner"
+      const who = await actingUser(c)
       await meta.setArtifactRemoved(artifact.id, null)
       await meta.createAuditLog({
         id: newId("aud"),
         org_id: artifact.org_id,
         action: "reinstate",
         artifact_id: artifact.id,
-        actor: who,
+        actor: who?.name ?? "owner",
+        actor_id: who?.id ?? null,
         detail: null,
       })
       return c.json({ ok: true, removed: false })
@@ -260,13 +263,15 @@ export const moderationRoutes = (ctx: AppContext) => {
       const scope = (await isSuperAdmin(c)) ? undefined : await activeWorkspace(c)
       const rep = await meta.getReport(c.req.param("id"), scope)
       if (!rep) return bail(fail(c, 404, "not found"))
+      const who = await actingUser(c)
       await meta.setReportState(rep.id, "dismissed", scope)
       await meta.createAuditLog({
         id: newId("aud"),
         org_id: rep.org_id,
         action: "dismiss",
         artifact_id: rep.artifact_id,
-        actor: (await actingUser(c))?.name ?? "owner",
+        actor: who?.name ?? "owner",
+        actor_id: who?.id ?? null,
         detail: rep.id,
       })
       return c.json({ ok: true })

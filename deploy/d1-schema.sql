@@ -945,6 +945,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
   action TEXT NOT NULL,
   artifact_id TEXT,
   actor TEXT NOT NULL,
+  actor_id TEXT,
   detail TEXT,
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
@@ -1082,6 +1083,8 @@ CREATE INDEX IF NOT EXISTS domain_artifact ON domain (artifact_id);
 CREATE INDEX IF NOT EXISTS comment_artifact_state ON comment (artifact_id, state);
 
 CREATE INDEX IF NOT EXISTS report_state ON report (state, created_at);
+
+CREATE INDEX IF NOT EXISTS audit_workspace ON audit_log (org_id, created_at, id);
 
 CREATE INDEX IF NOT EXISTS audit_artifact ON audit_log (artifact_id, created_at);
 

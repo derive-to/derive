@@ -191,6 +191,7 @@ export interface LocalArtifactActivity {
 }
 /** An abuse report against an artifact. Generated from the OpenAPI spec. */
 export type Report = components["schemas"]["Report"]
+export type WorkspaceEvent = components["schemas"]["WorkspaceEvent"]
 /** A collection: a shareable group of artifacts, tagged with its item count and origin
  *  (kind = manual / repo / pr). Generated from the OpenAPI spec (apps/api/openapi.json)
  *  — a backend shape change surfaces here at `tsc`. */
@@ -1362,6 +1363,8 @@ export const api = {
 
   report: (id: string, reason: string, detail?: string): Promise<{ ok: boolean }> =>
     f(`/v1/artifacts/${id}/report`, opts({ reason, detail })).then(j),
+  workspaceAudit: (id?: string): Promise<{ events: WorkspaceEvent[] }> =>
+    f(`/v1/workspace/audit${id ? `?id=${encodeURIComponent(id)}` : ""}`, opts()).then(j),
   listReports: (): Promise<{ reports: Report[]; open: number }> => f("/v1/reports", opts()).then(j),
 
   // Ask a registered agent to rework the artifact to match the Brandprint. The canned

@@ -10,6 +10,7 @@ import type {
   ArtifactScanEventRecord,
   ArtifactSkillLinkRecord,
   AssetRecord,
+  AuditLogOptions,
   AuditLogRecord,
   BootstrapRead,
   CollectionInviteRecord,
@@ -6620,20 +6621,19 @@ export class PgMetaStore implements MetaStore {
       await tx.insert(auditLog).values(input.audit)
     })
   }
-  listAuditLog(
-    orgId: string | undefined,
-    opts?: { artifactId?: string; limit?: number },
-  ): Promise<AuditLogRecord[]> {
+  listAuditLog(orgId: string | undefined, opts?: AuditLogOptions): Promise<AuditLogRecord[]> {
     const q = this.db
       .select()
       .from(auditLog)
       .where(
         and(
-          orgId ? eq(auditLog.org_id, orgId) : undefined,
+          orgId !== undefined ? eq(auditLog.org_id, orgId) : undefined,
+          opts?.id !== undefined ? eq(auditLog.id, opts.id) : undefined,
+          opts?.actions ? inArray(auditLog.action, [...opts.actions]) : undefined,
           opts?.artifactId ? eq(auditLog.artifact_id, opts.artifactId) : undefined,
         ),
       )
-      .orderBy(desc(auditLog.created_at))
+      .orderBy(desc(auditLog.created_at), desc(auditLog.id))
     return opts?.limit ? q.limit(opts.limit) : q
   }
 

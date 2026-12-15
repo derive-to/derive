@@ -2657,12 +2657,9 @@ export interface ModerationStore {
    *  recoverable author and is left null. */
   backfillAuthorIds(): Promise<number>
   createAuditLog(a: NewAuditLog): Promise<void>
-  /** Moderation history, newest first. One workspace's, or — super-admin, orgId
+  /** Audit history, newest first. One workspace's, or — super-admin, orgId
    *  undefined — the whole instance's. Optionally narrowed to one artifact. */
-  listAuditLog(
-    orgId: string | undefined,
-    opts?: { artifactId?: string; limit?: number },
-  ): Promise<AuditLogRecord[]>
+  listAuditLog(orgId: string | undefined, opts?: AuditLogOptions): Promise<AuditLogRecord[]>
 }
 
 /**
@@ -3011,15 +3008,39 @@ export interface OAuthGrantSummary {
   grantedAt: string
 }
 
-export type AuditAction = "report" | "takedown" | "reinstate" | "dismiss"
-/** An immutable moderation-action record. */
+export const MODERATION_ACTIONS = ["report", "takedown", "reinstate", "dismiss"] as const
+export type AuditAction =
+  | (typeof MODERATION_ACTIONS)[number]
+  | "member_added"
+  | "role_changed"
+  | "member_removed"
+  | "invite_created"
+  | "invite_revoked"
+  | "invite_resent"
+  | "invite_accepted"
+  | "link_created"
+  | "link_revoked"
+  | "link_joined"
+  | "workspace_created"
+  | "workspace_renamed"
+  | "settings_changed"
+
+export interface AuditLogOptions {
+  artifactId?: string
+  id?: string
+  actions?: readonly AuditAction[]
+  limit?: number
+}
+
+/** An immutable workspace or moderation event. */
 export interface AuditLogRecord {
   id: string
   org_id: string
   action: AuditAction
   artifact_id: string | null
-  /** Who acted: a user/agent display name, or "system" for an anonymous report. */
+  /** Display name at the time of the event. Public reports can contain an IP address. */
   actor: string
+  actor_id: string | null
   detail: string | null
   created_at: string
 }
@@ -3029,6 +3050,7 @@ export interface NewAuditLog {
   action: AuditAction
   artifact_id?: string | null
   actor: string
+  actor_id?: string | null
   detail?: string | null
 }
 

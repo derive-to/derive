@@ -9,5 +9,6 @@ export const DASHBOARD_ITEM_LINKS = {
   visit: "/artifacts/{key.artifact_short_id}",
   thread: "/artifacts/{key.artifact_short_id}",
   activity: "/artifacts/{key.artifact_short_id}",
+  audit: "/settings/audit?id={key.id}",
   job: "/tasks/{key.id}",
 } as const

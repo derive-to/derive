@@ -13,6 +13,7 @@ import {
 } from "../lib/join-link"
 import { syncSeats } from "../lib/seats"
 import { armInviteAdmission } from "../lib/signup-policy"
+import { seatDetail, workspaceAudit } from "../lib/workspace-audit"
 import { roleEnum } from "../schemas"
 
 /** The workspace join link: ONE shareable URL per workspace that lets anyone who opens it
@@ -21,6 +22,7 @@ import { roleEnum } from "../schemas"
  *  JoinLinkPreview / JoinResult schemas are the single source for the web client's types. */
 export const workspaceJoinRoutes = (ctx: AppContext) => {
   const { meta, deps, requireUser, currentUser, requireWorkspace, seatGrantGate } = ctx
+  const audit = workspaceAudit(ctx)
   const billing = deps.billing
   const app = new OpenAPIHono<BlankEnv>()
 
@@ -117,6 +119,7 @@ export const workspaceJoinRoutes = (ctx: AppContext) => {
         created_by: me?.id ?? null,
         expires_at: new Date(Date.now() + JOIN_LINK_TTL_MS).toISOString(),
       })
+      await audit.record(c, org, "link_created", seatDetail(link.role))
       return c.json(joinLinkJson(link, urlFor(link.token)), 201)
     },
   )
@@ -132,7 +135,9 @@ export const workspaceJoinRoutes = (ctx: AppContext) => {
     async (c) => {
       const org = await requireWorkspace(c, "manage")
       if (org instanceof Response) return bail(org)
+      const link = await meta.getJoinLink(org)
       await meta.deleteJoinLink(org)
+      if (link) await audit.record(c, org, "link_revoked", seatDetail(link.role))
       return c.body(null, 204)
     },
   )
@@ -208,6 +213,7 @@ export const workspaceJoinRoutes = (ctx: AppContext) => {
         user_id: me.id,
         role: link.role,
       })
+      await audit.record(c, link.org_id, "link_joined", seatDetail(link.role))
       // They're in now, so any pending email invite for the same address is stale. Clearing
       // it keeps the Admin's pending list honest, exactly as POST /v1/workspace/invites does
       // when the invitee already holds an account.

@@ -1599,13 +1599,14 @@ export const report = sqliteTable("report", {
   created_at: text("created_at").notNull().default(now),
 })
 
-// Immutable moderation-action log (report filed, takedown, reinstate, dismiss).
+// Immutable workspace and moderation events.
 export const auditLog = sqliteTable("audit_log", {
   id: text("id").primaryKey(),
   org_id: text("org_id").notNull().default("default"),
   action: text("action").$type<AuditAction>().notNull(),
   artifact_id: text("artifact_id"),
   actor: text("actor").notNull(),
+  actor_id: text("actor_id"),
   detail: text("detail"),
   created_at: text("created_at").notNull().default(now),
 })

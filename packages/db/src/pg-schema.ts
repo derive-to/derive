@@ -1464,6 +1464,7 @@ export const auditLog = pgTable("audit_log", {
   action: text("action").$type<AuditAction>().notNull(),
   artifact_id: text("artifact_id"),
   actor: text("actor").notNull(),
+  actor_id: text("actor_id"),
   detail: text("detail"),
   created_at: text("created_at").notNull().$defaultFn(isoNow),
 })

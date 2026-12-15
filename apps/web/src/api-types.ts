@@ -611,6 +611,46 @@ export interface paths {
         };
         trace?: never;
     };
+    "/v1/workspace/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The latest 200 workspace events or one event by id (Admin only). */
+        get: {
+            parameters: {
+                query?: {
+                    id?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Workspace events, newest first. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            events: components["schemas"]["WorkspaceEvent"][];
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/workspace/members": {
         parameters: {
             query?: never;
@@ -7742,6 +7782,15 @@ export interface components {
              */
             role: "viewer" | "commenter" | "editor" | "owner";
             members: components["schemas"]["ArtifactMember"][];
+        };
+        WorkspaceEvent: {
+            id: string;
+            category: string;
+            action: string;
+            actor: string;
+            actor_id: string | null;
+            detail: string;
+            created_at: string;
         };
         InviteResult: {
             /**
