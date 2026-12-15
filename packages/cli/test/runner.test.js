@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -428,29 +429,66 @@ describe("the runner command", () => {
     }
   })
 
-  it("one signed-in host provisions two computers without starting idle guests", async () => {
+  it("derive connect provisions two computers without starting idle guests", {
+    timeout: 45000,
+  }, async () => {
     const dir = mkdtempSync(join(tmpdir(), "derive-host-"))
     const trace = join(dir, "calls")
     const env = { HOME: dir, PATH: `${dir}:${process.env.PATH}`, TRACE: trace }
-    writeFileSync(
-      join(dir, "ortam"),
-      `#!/bin/sh
+    const command = (name, script) =>
+      writeFileSync(
+        join(dir, name),
+        `#!/bin/sh
 set -eu
-echo "$1 $2" >> "$TRACE"
+echo "${name} $*" >> "$TRACE"
+${script}
+`,
+        { mode: 0o755 },
+      )
+    command("open", "")
+    command("xdg-open", "")
+    command("loginctl", "echo yes")
+    command("systemctl", `if test "$2" = is-active; then test -z "\${INACTIVE-}"; fi`)
+    command("systemd-notify", "")
+    command(
+      "ortam",
+      `
+test -z "\${DERIVE_TOKEN-}"
 case "$1" in
+--version) echo "ortam \${ORTAM_TEST_VERSION:-0.19.0}" ;;
 inspect) case "$2" in
   derive-ag_c@*) exit 1 ;;
   derive-ag_?@*) exit 0 ;;
-  tools) ;; *) exit 2 ;;
+  derive-tools-*@*)
+    if test "$2" = "\${MISSING-}"; then
+      test "$3" = --live
+      printf '{"name":"%s","error":"missing"}' "\${2%@*}"
+      exit 1
+    fi ;;
+  *) exit 2 ;;
  esac
- echo '{"name":"tools","state":"stopped","id":"${"b".repeat(32)}"}' ;;
-save) test "$4" = --json; printf '{"name":"%s","id":"%s"}\\n' "$3" "${"a".repeat(32)}" ;;
-up) echo '{"name":"derive-ag_b","id":"${"a".repeat(32)}"}' ;;
-exec) read -r grant; test "$grant" = dkjob_fixture; echo work >> "$TRACE" ;;
+ printf '{"name":"%s","state":"stopped","id":"%s"}' "\${2%@*}" "\${WRONG_ID:-${"b".repeat(32)}}" ;;
+save) test "$4" = --json; printf '{"name":"%s","id":"%s"}' "$3" "${"a".repeat(32)}" ;;
+up) case "$2" in
+  derive-tools-*@*) printf '{"name":"%s","id":"%s"}' "\${2%@*}" "\${2#*@}" ;;
+  derive-tools-*) test "$*" = "up $2 --new --memory 4096 --internet --json"
+    test ! -f "$HOME/$2"
+    if test -n "\${NO_RECEIPT-}"; then touch "$HOME/$2"; exit 1; fi
+    printf '{"name":"%s","id":"%s"}' "$2" "${"b".repeat(32)}" ;;
+  *) echo '{"name":"derive-ag_b","id":"${"a".repeat(32)}"}' ;;
+ esac ;;
+exec) case "$2" in
+  derive-tools-*@*)
+    cat > "$HOME/tools.tgz"
+    tar -tzf "$HOME/tools.tgz" > "$HOME/files"
+    grep -Fx bin/derive.js "$HOME/files" >/dev/null
+    grep -Fx src/ortam.js "$HOME/files" >/dev/null
+    test -z "\${INTERRUPT-}" ;;
+  *) read -r grant; test "$grant" = dkjob_fixture; echo work >> "$TRACE" ;;
+ esac ;;
+stop) ;;
 *) exit 7 ;;
-esac
-`,
-      { mode: 0o755 },
+esac`,
     )
     const agents = [
       { id: "ag_a", computer: null },
@@ -460,31 +498,61 @@ esac
     const job = { id: "job_x", agent_id: "ag_b", started_at: "2026-01-02T03:04:05.000Z" }
     const requests = []
     let scans = 0,
-      refreshes = 0,
+      pairings = 0,
+      polls = 0,
+      revoked = false,
       reports = 0
+    const hostToken = () => `dkhost_${String(pairings).repeat(64)}`
     const server = createServer(async (req, res) => {
       let raw = ""
       for await (const chunk of req) raw += chunk
       res.setHeader("content-type", "application/json")
-      if (req.url === "/api/auth/oauth2/token") {
-        if (++refreshes === 1) return res.writeHead(503).end()
-        return res.end(JSON.stringify({ access_token: "fixture", expires_in: 3600 }))
+      if (req.url === "/v1/ortam/connect") {
+        if (req.method === "POST" && !req.headers.authorization && JSON.parse(raw).name) {
+          pairings++
+          revoked = false
+          return res.writeHead(201).end(
+            JSON.stringify({
+              token: hostToken(),
+              code: "ABCDEF123456",
+              expires_at: new Date(Date.now() + 60000).toISOString(),
+            }),
+          )
+        }
+        if (revoked || req.headers.authorization !== `Bearer ${hostToken()}`)
+          return res.writeHead(403).end()
+        return res.end(
+          JSON.stringify(
+            ++polls === 1
+              ? { state: "pending" }
+              : {
+                  state: "connected",
+                  id: "h",
+                  workspace_id: "ws",
+                  workspace_name: "Lab",
+                  creator_id: "me",
+                },
+          ),
+        )
       }
       if (req.url.endsWith("/report") && req.headers.authorization === "Bearer dkjob_fixture") {
         reports++
         return res.end("{}")
       }
       if (
-        req.headers.authorization !== "Bearer fixture" ||
+        req.headers.authorization !== `Bearer ${hostToken()}` ||
         req.headers["x-derive-workspace"] !== "ws"
       )
         return res.writeHead(401).end()
       if (req.url === "/v1/ortam/agents") {
         if (++scans === 1) return res.writeHead(503).end()
-        if (scans === 3 || scans > 5) return res.writeHead(403).end()
+        if (scans === 3 || scans > 5) {
+          revoked = true
+          return res.writeHead(403).end()
+        }
         return res.end(JSON.stringify({ agents }))
       }
-      const agent = agents.find((a) => req.url === `/v1/agents/${a.id}/pull`)
+      const agent = agents.find((a) => req.url === `/v1/ortam/agents/${a.id}/pull`)
       if (agent) {
         const { computer } = JSON.parse(raw)
         if (scans === 2) return res.writeHead(503).end()
@@ -495,40 +563,21 @@ esac
           JSON.stringify({ jobs: work ? [{ ...job, job_token: "dkjob_fixture" }] : [] }),
         )
       }
-      if (req.url === "/v1/jobs/job_x")
+      if (req.url === "/v1/ortam/jobs/job_x")
         return res.end(JSON.stringify({ ...job, status: "succeeded" }))
       res.writeHead(404).end()
     })
+    let expired = false
+    const previous = createServer((req, res) => {
+      if (req.headers.authorization !== `Bearer ${hostToken()}`) return res.writeHead(401).end()
+      if (expired) return res.writeHead(403).end()
+      res.end(JSON.stringify({ state: "pending" }))
+    })
+    await new Promise((resolve) => previous.listen(0, "127.0.0.1", resolve))
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
     try {
       const url = `http://127.0.0.1:${server.address().port}`
-      const config = new URL("../src/config.js", import.meta.url).href
-
-      const r = spawnSync(
-        process.execPath,
-        [
-          "--input-type=module",
-          "-e",
-          `import { saveAccount, setWorkspaces } from "${config}"
-          saveAccount("${url}","me",{grant:{token:"expired",client_id:"cli",refresh_token:"fixture",expires_in:1}})
-          setWorkspaces("${url}","me",{ws:{name:"Lab"}})`,
-        ],
-        { env },
-      )
-      expect(r.status).toBe(0)
-      const args = [
-        bin,
-        "runner",
-        "host",
-        "--workspace",
-        "Lab",
-        "--ortam-from",
-        "tools",
-        "--server",
-        url,
-        "--poll",
-        "500",
-      ]
+      const args = [bin, "connect", "--server", url]
       for (const [extra, mock] of [
         [["--mock"], "0"],
         [[], "1"],
@@ -540,14 +589,83 @@ esac
         })
         expect(result.stderr).toContain("real jobs")
       }
-      const runHost = () =>
+      const execute = (args, extra = {}) =>
         new Promise((resolve) => {
-          spawn(process.execPath, args, { env, timeout: 6000 }).on("close", resolve)
+          const proc = spawn(process.execPath, args, {
+            env: { ...env, RUNNER_POLL_MS: "500", ...extra },
+            timeout: 12000,
+          })
+          let output = ""
+          for (const stream of [proc.stdout, proc.stderr])
+            stream.on("data", (chunk) => {
+              output += chunk
+            })
+          proc.on("close", (status) => resolve({ status, output }))
         })
-      expect(await runHost()).toBe(1)
-      expect(refreshes).toBe(2)
+      const file = join(dir, ".config", "derive", "host.json")
+      const unit = join(dir, ".config", "systemd", "user", "derive-ortam.service")
+      mkdirSync(join(dir, ".config", "systemd", "user"), { recursive: true })
+      writeFileSync(unit, "[Service]\nExecStart=/usr/bin/true")
+      expect((await execute(args)).status).toBe(1)
+      expect(readFileSync(unit, "utf8")).toContain("/usr/bin/true")
+      expect(pairings).toBe(0)
+      rmSync(unit)
+      const outdated = await execute(args, { ORTAM_TEST_VERSION: "0.18.0" })
+      expect(outdated.status).toBe(1)
+      expect(outdated.output).toContain("Ortam 0.19")
+      expect(pairings).toBe(0)
+      const other = `http://127.0.0.1:${previous.address().port}`
+      const expires_at = new Date(Date.now() + 60000).toISOString()
+      mkdirSync(join(dir, ".config", "derive"))
+      writeFileSync(
+        file,
+        JSON.stringify({ server: other, token: hostToken(), code: "0011AA223344", expires_at }),
+        { mode: 0o600 },
+      )
+      const pending = await execute(args)
+      expect(pending.status).toBe(1)
+      expect(pending.output).toContain("pending")
+      expect(pending.output).toContain(expires_at)
+      expect(pending.output).toContain(other)
+      expect(pending.output).not.toContain("0011-AA22-3344")
+      expect(pairings).toBe(0)
+      expired = true
+      const first = await execute(args, { INTERRUPT: "1" })
+      expect(first.output).toContain(`${url}/settings/machines`)
+      expect(first.output).toContain("ABCD-EF12-3456")
+      expect(first.output).not.toContain(hostToken())
+      expect(first.status, first.output).toBe(1)
+      expect(first.output).toContain("ortam exec")
+      const inactive = await execute(args, { INACTIVE: "1" })
+      expect(inactive.status).toBe(1)
+      expect(inactive.output).toContain("is-active")
+      expect(statSync(file).mode & 0o777).toBe(0o600)
+      expect(readFileSync(file, "utf8")).toContain(hostToken())
+      expect((await execute(args, { WRONG_ID: "c".repeat(32) })).status).toBe(1)
+      const rerun = await execute(args)
+      expect(rerun.status, rerun.output).toBe(0)
+      expect(rerun.output).toContain("Lab")
+      expect(rerun.output).not.toContain("ABCD-EF12-3456")
+      expect(pairings).toBe(1)
+      const service = readFileSync(unit, "utf8")
+      expect(service).toContain("KillMode=process")
+      expect(service).toContain("/bin/bash -lc")
+      expect(service).toContain("Type=notify")
+      expect(service).not.toContain(hostToken())
+      const runHost = (extra) => execute([join(import.meta.dirname, "../src/host.js"), file], extra)
+      const wrongStorage = await runHost({ WRONG_ID: "c".repeat(32) })
+      expect(wrongStorage.status).toBe(2)
+      expect(readFileSync(trace, "utf8")).not.toContain("systemd-notify --ready")
+      const stopped = await runHost()
+      expect(stopped.status, stopped.output).toBe(1)
+      expect(stopped.output).toContain("derive connect")
       expect(scans).toBe(3)
-      expect(await runHost()).toBe(1)
+      expect((await execute(args)).status).toBe(0)
+      expect(pairings).toBe(2)
+      const original = JSON.parse(readFileSync(file, "utf8")).pin
+      const second = await runHost({ MISSING: original })
+      expect(second.status).toBe(1)
+      expect(second.output).toContain("job_x succeeded")
       expect(scans).toBe(6)
       expect(requests).toHaveLength(4)
       expect(requests.some((p) => p.startsWith("derive-ag_c@"))).toBe(false)
@@ -555,11 +673,42 @@ esac
       for (const { id } of agents.slice(0, 2))
         expect(requests.filter((p) => p === `derive-${id}@${"a".repeat(32)}`)).toHaveLength(2)
       const calls = readFileSync(trace, "utf8")
-      expect(calls.match(/save tools@b{32}/g)).toHaveLength(2)
-      expect(calls.match(/up derive/g)).toHaveLength(1)
+      expect(calls.match(/save derive-tools-[a-f0-9]+@b{32}/g)).toHaveLength(2)
+      expect(calls.match(/up derive-tools-[a-f0-9]+ --new/g)).toHaveLength(1)
+      expect(calls.match(/up derive-tools-[a-f0-9]+@b{32}/g)).toHaveLength(1)
+      expect(calls).toContain("loginctl enable-linger")
+      expect(calls).toContain("systemctl --user enable derive-ortam.service")
+      expect(calls).toContain("systemctl --user is-active")
+      expect(calls).toContain("systemd-notify --ready")
+      expect(calls).not.toContain("dkhost_")
+      expect(calls.match(/up derive-ag/g)).toHaveLength(1)
       expect(calls).toContain("up derive-ag_b@")
       expect(calls).toContain("work")
+      const lost = await execute(args, { MISSING: original, NO_RECEIPT: "1" })
+      const attempted = /ortam inspect (derive-tools-[a-f0-9]+) --live/.exec(lost.output)?.[1]
+      expect(attempted, lost.output).toMatch(/^derive-tools-/)
+      expect(original).not.toContain(attempted)
+      const conflict = await execute(args)
+      expect(conflict.status).toBe(1)
+      expect(conflict.output).toContain(`ortam inspect ${attempted} --live`)
+      expect(conflict.output).toContain("ortam delete")
+      rmSync(join(dir, attempted))
+      expect((await execute(args)).status).toBe(0)
+      expect(JSON.parse(readFileSync(file, "utf8")).pin).toBe(`${attempted}@${"b".repeat(32)}`)
+      const retry = readFileSync(trace, "utf8").slice(calls.length)
+      expect(retry.match(/up derive-tools-[a-f0-9]+ --new/g)).toEqual(
+        Array(3).fill(`up ${attempted} --new`),
+      )
+      const removed = JSON.parse(readFileSync(file, "utf8")).pin
+      const interrupted = await execute(args, { MISSING: removed, INTERRUPT: "1" })
+      expect(interrupted.status).toBe(1)
+      const installing = JSON.parse(readFileSync(file, "utf8")).installing
+      expect(installing).toContain("@")
+      const rebuilt = await execute(args, { MISSING: installing })
+      expect(rebuilt.status, rebuilt.output).toBe(0)
+      expect(JSON.parse(readFileSync(file, "utf8")).pin).not.toBe(installing)
     } finally {
+      previous.close()
       server.close()
       rmSync(dir, { recursive: true, force: true })
     }
