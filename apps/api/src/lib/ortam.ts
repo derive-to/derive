@@ -1,9 +1,8 @@
 import { type AgentRecord, roleAllows } from "@derive/core"
-import { z } from "zod"
+import { Ortam, OrtamError } from "ortam"
 import { log } from "../log"
 import { agentWritesOff } from "./agent-writes"
 import { sha256 } from "./crypto"
-import { ortamPin } from "./env"
 import { type JobDeps, managedByOrtam } from "./job-policy"
 import { pullJobs, reportJob } from "./jobs"
 import { MAX_RUN_CEILING_MS } from "./run-lifecycle"
@@ -60,27 +59,12 @@ export async function ortamPass(
   }
   if (!(await allowed()) || (await agentWritesOff(meta, workspaceId))) return
 
-  async function call(op: "save" | "up" | "exec", body: object) {
-    const res = await fetcher(`${endpoint}/${op}`, {
-      method: "POST",
-      redirect: "manual",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal: deadline ?? AbortSignal.timeout(25000),
-    })
-    if (op === "exec" && res.status === 503) {
-      z.object({ error: z.literal("busy") }).parse(await res.json())
-      return null
-    }
-    if (!res.ok) {
-      log.warn("Ortam request failed", { op, status: res.status })
-      await res.body?.cancel()
-      throw Error("Ortam request failed")
-    }
-    return z
-      .object({ computer: z.string().optional(), code: z.number().optional() })
-      .parse(await res.json())
-  }
+  const api = new Ortam({
+    endpoint,
+    token,
+    fetch: (url, init) => fetcher(url, { ...init, signal: deadline ?? AbortSignal.timeout(25000) }),
+  })
+  const request = sha256(JSON.stringify([server, workspaceId, creatorId]))
 
   const dispatch = async (id: string) => {
     const agent = only ?? (await meta.getAgent(id))
@@ -92,19 +76,12 @@ export async function ortamPass(
     )
       return
     const name = `derive-${id}`
-    const computer =
-      agent.computer ??
-      (
-        await call("save", {
-          computer: tools,
-          name,
-          request: sha256(JSON.stringify([server, workspaceId, creatorId])),
-        })
-      )?.computer
-    if (!computer || !ortamPin.safeParse(computer).success || computer.split("@")[0] !== name)
-      throw Error("Wrong Ortam computer")
+    const computer = agent.computer
+      ? api.computer(agent.computer)
+      : await api.computer(tools).save(name, request)
+    if (computer.name !== name) throw Error("Wrong Ortam computer")
     if (!(await allowed()) || deadline?.aborted) return
-    const [job] = (await claimComputer(deps, agent, computer, secret)) ?? []
+    const [job] = (await claimComputer(deps, agent, computer.pin, secret)) ?? []
     if (!job) return
     const fail = (body_md: string) =>
       reportJob(deps, agent, job.id, {
@@ -114,21 +91,25 @@ export async function ortamPass(
         body_md,
       })
     try {
-      if ((await call("up", { computer }))?.computer !== computer) throw Error("Wrong computer")
+      await computer.up()
       if (!(await allowed())) return fail("The agent creator no longer has permission to run jobs.")
     } catch {
       return fail("Could not start the assigned Ortam computer.")
     }
     if (deadline?.aborted) return fail("Ortam took too long to start. Try again.")
-    const result = await call("exec", {
-      computer,
-      argv: ["bash", "-ec", launch, "derive", job.id, server],
-      stdin: `${job.job_token}\n`,
-    })
-    if (!result) return fail("Ortam is busy. The job did not start. Try again.")
-    if (result.code === 75)
-      return fail("Another task still holds this computer. Try again when it finishes.")
-    if (result.code !== 0) throw Error("Unconfirmed launch")
+    try {
+      const result = await computer.exec(
+        ["bash", "-ec", launch, "derive", job.id, server],
+        `${job.job_token}\n`,
+      )
+      if (result.code === 75)
+        return fail("Another task still holds this computer. Try again when it finishes.")
+      if (result.code !== 0) throw Error("Unconfirmed launch")
+    } catch (error) {
+      if (error instanceof OrtamError && error.reason === "busy")
+        return fail("Ortam is busy. The job did not start. Try again.")
+      throw error
+    }
   }
   const work = only
     ? [only]
