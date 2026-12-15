@@ -24,7 +24,7 @@ import { agentWritesOff } from "./agent-writes"
 import { jobsOverBudget, OVER_BUDGET } from "./budget"
 import { creatorLeft, jobPayer } from "./job-accounts"
 import { commandJob, commandKey, JobCommandError } from "./job-command"
-import { canAskAgent, canSteerJob, type JobDeps } from "./job-policy"
+import { canAskAgent, canSteerJob, type JobDeps, managedByOrtam } from "./job-policy"
 import { leaseUntilFor, RUN_MAX_ATTEMPTS } from "./run-lifecycle"
 import { runtimeFailureReason } from "./runtime-diagnostics"
 import { needsScheduledJob, scheduleWindows } from "./schedule"
@@ -519,10 +519,15 @@ export const RUNNER_ONLINE_MS = 120_000
 /** Whose machine a new ask would wait for, or null when it would be picked up: an agent on its
  *  owner's machine whose runner is off (or has never polled). A Derive machine is always on. */
 export const waitingFor = (
-  agent: Pick<AgentRecord, "machine" | "seen_at" | "created_by">,
+  agent: Pick<AgentRecord, "machine" | "seen_at" | "created_by" | "ortam_host" | "org_id">,
+  host: JobDeps["ortam"],
   now: Date = new Date(),
 ): { machine: "owner"; owner: string | null; seen_at: string | null } | null => {
-  if (agent.machine !== "owner") return null
+  if (
+    agent.machine !== "owner" ||
+    (agent.ortam_host && managedByOrtam(host, agent.org_id, agent.created_by))
+  )
+    return null
   // No creator means no account's runner may run it (pullJobs hands such a runner nothing).
   if (!agent.created_by) return { machine: "owner", owner: null, seen_at: agent.seen_at }
   if (agent.seen_at && now.getTime() - new Date(agent.seen_at).getTime() < RUNNER_ONLINE_MS)

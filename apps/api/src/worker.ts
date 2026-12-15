@@ -12,11 +12,12 @@ import {
   pokePreviewRenderer,
 } from "./edge-deps"
 import { hyperdriveConn, livePgPool, requestPg } from "./edge-pg"
-import { runtimeFromEnv, subdomainBaseFromEnv } from "./lib/env"
+import { ortamFromEnv, runtimeFromEnv, subdomainBaseFromEnv } from "./lib/env"
 import { graphAware, graphPass } from "./lib/job-graph"
 import { machineDepsFrom, machinePass } from "./lib/job-machine"
 import { jobTick } from "./lib/jobs"
 import { jobAnnouncer } from "./lib/notify-job"
+import { ortamPass } from "./lib/ortam"
 import { liveD1, requestD1 } from "./lib/request-d1"
 import { runtimeFailureReason } from "./lib/runtime-diagnostics"
 import { isApiPath } from "./lib/serve-web"
@@ -283,6 +284,7 @@ async function jobTickEdge(env: Env): Promise<void> {
         })
       : undefined
     const graphs = graphAware({
+      ortam: ortamFromEnv(env.DERIVE_ORTAM, env.BASE_URL),
       meta,
       blobs: new R2BlobStore(env.BUCKET),
       bus,
@@ -299,6 +301,7 @@ async function jobTickEdge(env: Env): Promise<void> {
       announce,
     })
     if (machines) await machinePass(machines)
+    await ortamPass(graphs, env.BASE_URL)
   }
   try {
     await (env.HYPERDRIVE

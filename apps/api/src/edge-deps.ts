@@ -26,9 +26,14 @@ import { purgeUserDataAndSyncSeats, workspacesBlockingDeletion } from "./lib/acc
 import { makeBillingDriver } from "./lib/billing"
 import { customDomainsFromEnv } from "./lib/cloudflare-saas"
 import { cloudflareSandbox } from "./lib/code-sandbox-cloudflare"
-
 import { buildAuthEmail } from "./lib/email"
-import { runtimeFromEnv, slackFromEnv, subdomainBaseFromEnv, superAdminsFromEnv } from "./lib/env"
+import {
+  ortamFromEnv,
+  runtimeFromEnv,
+  slackFromEnv,
+  subdomainBaseFromEnv,
+  superAdminsFromEnv,
+} from "./lib/env"
 import {
   catalogFromGateway,
   type GatewayConfig,
@@ -61,6 +66,7 @@ const OUTBOX_NAME = "outbox"
 const PREVIEW_NAME = "previews"
 
 export interface Env {
+  DERIVE_ORTAM?: string
   DERIVE_RUNNER_PATH?: string
   DERIVE_RUNNER_ARCHIVE_URL?: string
   DERIVE_RUNNER_ARCHIVE_SHA256?: string
@@ -317,6 +323,7 @@ export function edgeAppDeps(env: Env, baseUrl: string): AppDeps {
   const models = catalogFromGateway(workerGateway(env))
   return {
     runtime: runtimeFromEnv(env),
+    ortam: ortamFromEnv(env.DERIVE_ORTAM, env.BASE_URL),
     meta,
     // The static operator/CI bearer (isToken). The Node entry wires this via
     // loadConfig(process.env); the edge builds deps by hand from the CF binding and

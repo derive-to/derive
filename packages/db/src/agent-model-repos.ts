@@ -198,21 +198,23 @@ export function agentModelRepos(
           AND (seen_at IS NULL OR seen_at <= ${before}) RETURNING id`)
     },
 
-    listOrtamWork(orgId, userId, now, writesOn) {
+    listOrtamWork(orgId, userId, now, writesOn, selection = "roster") {
+      const queuedOnly = selection === "queued"
+      const enroll = queuedOnly ? sql`1=0` : sql`a.computer IS NULL`
       return rows<OrtamWork>(sql`
         WITH candidates AS (
           SELECT a.id, a.computer, a.org_id
           FROM agent a
           WHERE a.org_id = ${orgId} AND a.created_by = ${userId}
             AND a.ortam_host = 1 AND a.machine = 'owner'
-            AND (a.computer IS NULL OR (
+            AND (${enroll} OR (
               ${writesOn ? 1 : 0} = 1 AND a.paused_at IS NULL AND ${computerFree(sql`a.id`)}
             ))
         )
         SELECT a.id, a.computer, NULL AS cron, NULL AS tz, NULL AS created_at,
           NULL AS scheduled_for, NULL AS status
         FROM candidates a
-        WHERE a.computer IS NULL OR EXISTS (
+        WHERE ${enroll} OR EXISTS (
           SELECT 1 FROM job WHERE agent_id = a.id AND org_id = a.org_id AND ${ownerQueue(now, machines?.owner)}
         )
         UNION ALL
@@ -224,7 +226,7 @@ export function agentModelRepos(
             AND agent_id = a.id AND org_id = a.org_id
           ORDER BY scheduled_for DESC LIMIT 1
         )
-        WHERE a.computer IS NOT NULL AND t.enabled = 1 AND t.kind = 'schedule' AND t.cron IS NOT NULL`)
+        WHERE ${queuedOnly ? 0 : 1} = 1 AND a.computer IS NOT NULL AND t.enabled = 1 AND t.kind = 'schedule' AND t.cron IS NOT NULL`)
     },
 
     // ---- Agents -----------------------------------------------------------------------

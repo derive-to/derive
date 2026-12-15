@@ -28,8 +28,7 @@ import { upsertGithubConnection } from "../lib/github-connection"
 import { dispatchGithubEvent, type GithubDelivery } from "../lib/github-events"
 import { handleGithubMention } from "../lib/github-mention"
 import { bail, fail } from "../lib/http"
-import { graphAware } from "../lib/job-graph"
-import { machineDepsFrom, machinePass } from "../lib/job-machine"
+import { jobDepsFrom, machineDepsFrom, machinePass } from "../lib/job-machine"
 import { log } from "../log"
 
 interface InstallState {
@@ -81,13 +80,7 @@ export const githubRoutes = (ctx: AppContext) => {
     isSuperAdmin,
   } = ctx
   const app = new OpenAPIHono<BlankEnv>()
-  const jobDeps = graphAware({
-    meta,
-    cloud: { secret: deps.encryptionKey, config: deps.runtime },
-    bus: ctx.backplane,
-    blobs: ctx.blobs,
-    announce: ctx.announceJob,
-  })
+  const jobDeps = jobDepsFrom(ctx)
 
   const loadApp = async (): Promise<{ app: GitHubAppRecord; pem: string } | null> => {
     if (!deps.encryptionKey) return null

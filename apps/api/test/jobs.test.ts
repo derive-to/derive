@@ -21,6 +21,7 @@ import { purgeUserDataAndSyncSeats } from "../src/lib/account"
 import type { ModelTurn } from "../src/lib/agent-loop"
 import { signCapabilityToken } from "../src/lib/capability-token"
 import { decryptSecret, encryptSecret, sha256 } from "../src/lib/crypto"
+import { ortamFromEnv } from "../src/lib/env"
 import { jobPayer, resolveJobCredential } from "../src/lib/job-accounts"
 import { advanceGraph, graphAware, graphPass } from "../src/lib/job-graph"
 import {
@@ -32,6 +33,7 @@ import {
 import { HELD_FOR_BUDGET, jobTick, OWNER_LEFT } from "../src/lib/jobs"
 import { catalogOf } from "../src/lib/model-catalog"
 import { notifyJob } from "../src/lib/notify-job"
+import { ortamPass } from "../src/lib/ortam"
 import { as, bearer, dir, jsonAs, makeAuthedApp, publishAs, type TestUser } from "./helpers"
 import { appWithGrant } from "./mcp-helpers"
 
@@ -190,6 +192,174 @@ describe("jobs: ask, pull, report", () => {
       "Nothing due, 93 completed games.",
       "357 orgs had sessions.",
     ])
+  })
+
+  it("only the configured owner launches on Ortam, once even if the launch reply is lost", async () => {
+    const calls: string[] = []
+    const config = {
+      workspaceId: "default",
+      creatorId: owner.id,
+      endpoint: "https://machines.test",
+      token: "host-only",
+      tools: `tools@${"a".repeat(32)}`,
+    }
+    let jobToken = ""
+    let jobId = ""
+    const runtimeFetch: typeof fetch = async (url, init) => {
+      const op = String(url).slice(config.endpoint.length)
+      calls.push(op)
+      expect(init?.redirect).toBe("error")
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer host-only")
+      const body = JSON.parse(String(init?.body))
+      expect(JSON.stringify(body)).not.toContain(config.token)
+      if (op === "/save") {
+        expect(body).toMatchObject({
+          computer: config.tools,
+          request: sha256(JSON.stringify(["https://derive.test", "default", owner.id])),
+        })
+        return Response.json({ computer: `${body.name}@${"b".repeat(32)}` })
+      }
+      if (op === "/up") return Response.json({ computer: body.computer })
+      if (op !== "/exec") throw Error("unexpected operation")
+      expect(body.argv).toContain("https://derive.test")
+      expect(JSON.stringify(body.argv)).not.toContain("dkjob_")
+      jobId = body.argv.at(-2)
+      jobToken = body.stdin.trim()
+      if (calls.length > 5) return Response.json({ code: 75 })
+      if (calls.length > 3) return Response.json({ error: "busy" }, { status: 503 })
+      throw Error("lost reply")
+    }
+    const { app, meta } = await setup("direct", {
+      baseUrl: "https://derive.test",
+      ortam: config,
+      runtimeFetch,
+    })
+    const human = as(owner.email)
+    const host = async (email: string) =>
+      (await app.request("/v1/ortam/host", { headers: as(email) })).json()
+    expect(await host(owner.email)).toEqual({ workspace_id: "default", host: null, managed: true })
+    expect(await host(ed.email)).toEqual({ workspace_id: "default", host: null })
+    const { code, token } = (await (
+      await app.request("/v1/ortam/connect", jsonAs({}, { name: "old" }))
+    ).json()) as { code: string; token: string }
+    expect(
+      (await app.request("/v1/ortam/host", jsonAs(human, { workspace_id: "default", code })))
+        .status,
+    ).toBe(409)
+    await meta.approveOrtamHost(sha256(code), "default", owner.id, new Date().toISOString())
+    expect((await app.request("/v1/ortam/agents", { headers: bearer(token) })).status).toBe(403)
+    const account = await meta.createAccount({
+      id: newId("acct"),
+      org_id: "default",
+      user_id: owner.id,
+      provider: "claude",
+      kind: "api_key",
+      secret_enc: encryptSecret("fake", "test-encryption-key"),
+    })
+    const agent = await createAgent(app, { ortam_host: true, account_id: account.id })
+    expect(agent).toMatchObject({ ortam_managed: true })
+    const ordinary = await createAgent(app)
+    await ask(app, owner.email, ordinary.id, "local")
+    expect(calls).toEqual([])
+    const asked = await ask(app, owner.email, agent.id, "work")
+    expect(asked.status).toBe(201)
+    expect(await asked.json()).toMatchObject({ waiting_for: null })
+    expect(calls).toEqual(["/save", "/up", "/exec"])
+    expect(jobToken).toMatch(/^dkjob_/)
+    const job = await meta.getJob(jobId)
+    expect(job?.status).toBe("running")
+    expect((await meta.getAgent(agent.id))?.computer).toBe(`derive-${agent.id}@${"b".repeat(32)}`)
+    await Promise.all([
+      ask(app, owner.email, agent.id, "next"),
+      ask(app, owner.email, agent.id, "last"),
+    ])
+    expect(calls).toHaveLength(3)
+    const first = jobId
+    const finished = await report(app, jobToken, first, {
+      started_at: job?.started_at,
+      status: "succeeded",
+    })
+    expect(finished.status).toBe(200)
+    expect((await meta.getJob(first))?.status).toBe("succeeded")
+    expect(calls).toEqual(["/save", "/up", "/exec", "/up", "/exec"])
+    expect(jobId).not.toBe(job?.id)
+    expect((await meta.getJob(jobId))?.status).toBe("failed")
+    await ortamPass(
+      { meta, ortam: config, cloud: { secret: "test-encryption-key" } },
+      "https://derive.test",
+      runtimeFetch,
+    )
+    expect(calls.slice(5)).toEqual(["/up", "/exec"])
+    expect((await meta.getJob(jobId))?.status).toBe("failed")
+  })
+
+  it("reconciles an interrupted copy on the tick and refuses to run on a different computer", async () => {
+    const server = "https://derive.test"
+    const raw = {
+      endpoint: "https://machines.test",
+      token: "d".repeat(64),
+      tools: `tools@${"a".repeat(32)}`,
+      creatorId: owner.id,
+      workspaceId: "default",
+    }
+    for (const endpoint of [
+      "http://machines.test",
+      "https://user@machines.test",
+      "https://machines.test/exec",
+      "not a URL",
+    ])
+      expect(() => ortamFromEnv(JSON.stringify({ ...raw, endpoint }), server)).toThrow(
+        "Check DERIVE_ORTAM",
+      )
+    const host = ortamFromEnv(JSON.stringify(raw), server)
+    const saves: string[] = []
+    const calls: string[] = []
+    const runtimeFetch: typeof fetch = async (url, init) => {
+      const op = new URL(String(url)).pathname
+      calls.push(op)
+      if (op === "/save") {
+        saves.push(String(init?.body))
+        if (saves.length === 1) throw Error("reply lost")
+        if (saves.length === 2)
+          await meta.setMembership({
+            id: "owner",
+            org_id: "default",
+            user_id: owner.id,
+            role: "viewer",
+          })
+        return Response.json({ computer: `${JSON.parse(saves[0] ?? "").name}@${"b".repeat(32)}` })
+      }
+      return Response.json({ computer: `replacement@${"c".repeat(32)}` })
+    }
+    const { app, meta } = await setup("ortam-tick", { baseUrl: server, ortam: host, runtimeFetch })
+    const tick = () =>
+      ortamPass(
+        { meta, ortam: host, cloud: { secret: "test-encryption-key" } },
+        server,
+        runtimeFetch,
+      )
+    const account = await meta.createAccount({
+      id: newId("acct"),
+      org_id: "default",
+      user_id: owner.id,
+      provider: "claude",
+      kind: "api_key",
+      secret_enc: encryptSecret("fake", "test-encryption-key"),
+    })
+    const { id } = await createAgent(app, { ortam_host: true, account_id: account.id })
+    await tick()
+    expect(calls).toEqual([])
+    expect((await ask(app, owner.email, id, "test")).status).toBe(201)
+    expect((await meta.getAgent(id))?.computer).toBeNull()
+    await tick()
+    expect((await meta.getAgent(id))?.computer).toBeNull()
+    await meta.setMembership({ id: "owner", org_id: "default", user_id: owner.id, role: "owner" })
+    await Promise.all([tick(), tick()])
+    expect(new Set(saves).size).toBe(1)
+    expect(saves.length).toBeGreaterThan(1)
+    expect(calls.filter((op) => op !== "/save")).toEqual(["/up"])
+    const jobs = await meta.listJobs({ orgId: "default", agentId: id })
+    expect(jobs.map((j) => j.status)).toEqual(["failed"])
   })
 
   it("only the creator's authorized Ortam host can enroll and run opted-in agents", async () => {

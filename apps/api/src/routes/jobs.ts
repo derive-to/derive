@@ -42,8 +42,14 @@ import { githubConnectionFor } from "../lib/github-connection"
 import { bail, fail, readJson } from "../lib/http"
 import { creatorLeft, resolveJobCredential } from "../lib/job-accounts"
 import { turnAgent } from "../lib/job-command"
-import { advanceGraph, graphAware } from "../lib/job-graph"
-import { attachSession, machineDepsFrom, machineWakeFor, sessionClaim } from "../lib/job-machine"
+import { advanceGraph } from "../lib/job-graph"
+import {
+  attachSession,
+  jobDepsFrom,
+  machineDepsFrom,
+  machineWakeFor,
+  sessionClaim,
+} from "../lib/job-machine"
 import { canAskAgent, canManageAgent, canSteerJob, inboxScope } from "../lib/job-policy"
 import {
   answerJob,
@@ -60,6 +66,7 @@ import {
   waitingFor,
 } from "../lib/jobs"
 import { oauthScopeRole } from "../lib/oauth-agent"
+import { claimComputer } from "../lib/ortam"
 import {
   continuePageAsk,
   dispatchPageTurn,
@@ -358,26 +365,9 @@ const GIT_READ_TOOL = "git.read"
 export const jobRoutes = (ctx: AppContext) => {
   const { meta, deps, agentFor, actingHuman } = ctx
   const app = new OpenAPIHono<BlankEnv>()
-  const jobDeps = graphAware({
-    meta,
-    cloud: { secret: deps.encryptionKey, config: deps.runtime },
-    bus: ctx.backplane,
-    blobs: ctx.blobs,
-    announce: ctx.announceJob,
-  })
+  const jobDeps = jobDepsFrom(ctx)
   const wakeCloud = async (c: Context, job: JobRecord) => {
-    const wake = await machineWakeFor(
-      meta,
-      {
-        secret: deps.encryptionKey,
-        server: deps.baseUrl,
-        config: deps.runtime,
-        fetcher: deps.runtimeFetch,
-        bus: ctx.backplane,
-        announce: ctx.announceJob,
-      },
-      job,
-    )
+    const wake = await machineWakeFor(ctx, job)
     if (wake) await ctx.afterResponse(c, wake)
   }
   const turnsFor = async (job: JobRecord) =>
@@ -807,7 +797,7 @@ export const jobRoutes = (ctx: AppContext) => {
           job.status === "queued"
             ? (await creatorLeft(meta, agent))
               ? { machine: "owner" as const, owner: agent.created_by, seen_at: agent.seen_at }
-              : waitingFor(agent)
+              : waitingFor(agent, jobDeps.ortam)
             : null,
       }
       if (created) await wakeCloud(c, job)
@@ -1375,23 +1365,10 @@ export const jobRoutes = (ctx: AppContext) => {
       if (b.limit !== undefined && b.limit !== 1)
         return fail(c, 400, "A computer pulls one job at a time.")
       if (!deps.encryptionKey) return fail(c, 503, "Job signing is not configured.")
-      const bound = agent.computer
-        ? agent
-        : await meta.bindAgentComputer(agent.id, agent.org_id, b.computer)
-      if (!bound)
+      const jobs = await claimComputer(jobDeps, agent, b.computer, deps.encryptionKey)
+      if (!jobs)
         return fail(c, 409, "Finish running jobs and check this agent's computer before enrolling.")
-      const [job] = await pullJobs(jobDeps, bound, { limit: 1, computer: b.computer })
-      if (!job?.started_at) return c.json({ jobs: [] })
-      const start = Date.parse(job.started_at)
-      const job_token = await signWorkToken(
-        "job",
-        deps.encryptionKey,
-        `${job.id}~${start}~computer`,
-        bound.id,
-        bound.org_id,
-        start + MAX_RUN_CEILING_MS,
-      )
-      return c.json({ jobs: [{ id: job.id, started_at: job.started_at, job_token }] })
+      return c.json({ jobs })
     }
     const jobs = await pullJobs(jobDeps, agent, { limit: b.limit ?? 10 })
     return c.json({ jobs: await payload(agent, jobs) })

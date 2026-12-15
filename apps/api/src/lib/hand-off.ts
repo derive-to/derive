@@ -309,7 +309,7 @@ export const withHandOff = (base: ChatToolSurface, opts: HandOffOptions): HandOf
       const waits =
         job.status === "queued" &&
         agent.machine === "owner" &&
-        ((await creatorLeft(meta, agent)) || waitingFor(agent) !== null)
+        ((await creatorLeft(meta, agent)) || waitingFor(agent, opts.jobDeps.ortam) !== null)
       const what = `**${agent.name}** on ${subject}`
       const say = waits
         ? `Queued ${what}; it starts when its machine is online. ${after}`

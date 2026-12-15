@@ -7,9 +7,14 @@ import {
   roleAllows,
 } from "@derive/core"
 import type { Backplane } from "../bus"
+import type { Ortam } from "./env"
 import type { RuntimeConfig } from "./runtime-setup"
 
+export const managedByOrtam = (host: Ortam | undefined, org: string, creator: string | null) =>
+  host?.workspaceId === org && host.creatorId === creator
+
 export interface JobDeps {
+  ortam?: Ortam
   meta: MetaStore
   cloud?: { secret?: string; config?: RuntimeConfig }
   bus?: Pick<Backplane, "publish">

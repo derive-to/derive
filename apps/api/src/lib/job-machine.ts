@@ -10,11 +10,14 @@ import {
   type SandboxSize,
 } from "@derive/core"
 import { taskOptions } from "@derive-to/cli/conversation-format"
+import type { AppContext } from "../context"
 import { log } from "../log"
 import { agentWritesOff } from "./agent-writes"
 import { turnProblem } from "./job-command"
-import type { JobDeps } from "./job-policy"
+import { graphAware } from "./job-graph"
+import { type JobDeps, managedByOrtam } from "./job-policy"
 import { jobOverBudget, noteHeldForBudget, reportJob, wakeClaimed, wakeSettled } from "./jobs"
+import { ortamPass } from "./ortam"
 import { MAX_RUN_CEILING_MS, machineClock, tokenExpiryAfter } from "./run-lifecycle"
 import { signWorkToken } from "./run-token"
 import { BOAT_API_URL, boatClient, boatConnection, cloudEnabled } from "./runtime-connection"
@@ -1359,19 +1362,37 @@ export function sessionClaim(job: JobRecord) {
   }
 }
 
-/** The pass that starts a just-opened job on its Derive machine now rather than at the next
- *  tick, or null when nothing would start: an attended or graph job is served elsewhere, and an
- *  owner-machine job waits for its runner to pull. Returned rather than run, because every
- *  caller has already answered somebody and runs it on its own after-response clock. */
+export const jobDepsFrom = (ctx: AppContext) =>
+  graphAware({
+    meta: ctx.meta,
+    cloud: { secret: ctx.deps.encryptionKey, config: ctx.deps.runtime },
+    ortam: ctx.deps.ortam,
+    bus: ctx.backplane,
+    blobs: ctx.blobs,
+    announce: ctx.announceJob,
+  })
+
 export const machineWakeFor = async (
-  meta: MetaStore,
-  opts: Parameters<typeof machineDepsFrom>[1],
+  ctx: AppContext,
   job: JobRecord,
 ): Promise<(() => Promise<unknown>) | null> => {
-  if (!meta.jobExecution || job.kind === "graph" || job.attended === 1) return null
+  const { meta, deps } = ctx
+  if (job.kind === "graph" || job.attended === 1) return null
   const agent = await meta.getAgent(job.agent_id)
-  if (agent?.machine !== "derive") return null
-  const machine = machineDepsFrom(meta, opts)
+  if (!agent || agent.org_id !== job.org_id) return null
+  if (agent.ortam_host && managedByOrtam(deps.ortam, agent.org_id, agent.created_by)) {
+    if (!agent.computer && job.status !== "queued") return null
+    return () => ortamPass(jobDepsFrom(ctx), deps.baseUrl, deps.runtimeFetch, agent)
+  }
+  if (!meta.jobExecution || agent.machine !== "derive") return null
+  const machine = machineDepsFrom(meta, {
+    secret: deps.encryptionKey,
+    server: deps.baseUrl,
+    config: deps.runtime,
+    fetcher: deps.runtimeFetch,
+    bus: ctx.backplane,
+    announce: ctx.announceJob,
+  })
   return machine ? () => machinePass(machine) : null
 }
 

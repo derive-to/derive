@@ -7,6 +7,7 @@ import type { AppContext } from "../context"
 import { agentWritesOff } from "../lib/agent-writes"
 import { mintToken, sha256 } from "../lib/crypto"
 import { fail, readJson } from "../lib/http"
+import { managedByOrtam } from "../lib/job-policy"
 import { needsScheduledJob, scheduleWindows } from "../lib/schedule"
 
 const publicHost = (host: OrtamHost | null) =>
@@ -62,6 +63,8 @@ export function ortamRoutes(
     if (human instanceof Response) return human
     const org = await requireWorkspace(c, "read")
     if (org instanceof Response) return org
+    if (managedByOrtam(ctx.deps.ortam, org, human.id))
+      return c.json({ workspace_id: org, host: null, managed: true })
     return c.json({ workspace_id: org, host: publicHost(await meta.getOrtamHost(org, human.id)) })
   })
 
@@ -79,6 +82,8 @@ export function ortamRoutes(
     if (input instanceof Response) return input
     if (org !== input.workspace_id)
       return fail(c, 409, "Your workspace changed. Check the workspace and try again.")
+    if (managedByOrtam(ctx.deps.ortam, org, human.id))
+      return fail(c, 409, "Derive manages this Ortam connection.")
     const host = await meta.approveOrtamHost(
       sha256(input.code),
       org,
@@ -115,7 +120,12 @@ export function ortamRoutes(
         : fail(c, 403, "Approve this host in Settings → Machines.")
     const org = c.req.header("x-derive-workspace")
     const member = await meta.getMembership(org_id, user_id)
-    if ((org !== undefined && org !== org_id) || !member || !roleAllows(member.role, "publish"))
+    if (
+      managedByOrtam(ctx.deps.ortam, org_id, user_id) ||
+      (org !== undefined && org !== org_id) ||
+      !member ||
+      !roleAllows(member.role, "publish")
+    )
       return fail(c, 403, "Host access denied.")
     return { ...host, org_id, user_id }
   }

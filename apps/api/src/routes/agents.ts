@@ -22,7 +22,7 @@ import { sha256 } from "../lib/crypto"
 import { GithubOn, githubEventsSetup, parseOn } from "../lib/github-events"
 import { bail, fail, readJson } from "../lib/http"
 import { machineDepsFrom, replaceIdleSandbox, retireSandbox } from "../lib/job-machine"
-import { agentAccess, agentGrant } from "../lib/job-policy"
+import { agentAccess, agentGrant, managedByOrtam } from "../lib/job-policy"
 import { agentRepository, cancelJob } from "../lib/jobs"
 import { cloudEnabled, retiredSandbox } from "../lib/runtime-connection"
 import { previousOccurrence } from "../lib/schedule"
@@ -179,6 +179,9 @@ export const agentRoutes = (ctx: AppContext) => {
       machine: a.machine,
       computer: a.computer,
       ortam_host: a.ortam_host === 1,
+      ...(a.ortam_host && managedByOrtam(deps.ortam, a.org_id, a.created_by)
+        ? { ortam_managed: true }
+        : {}),
       runtime:
         a.machine === "derive" && deps.runtime && !retiredSandbox(a)
           ? {
@@ -269,6 +272,7 @@ export const agentRoutes = (ctx: AppContext) => {
       machine: z
         .enum(["owner", "derive"])
         .describe("Where its jobs run: the owner's runner or MCP session, or a Derive sandbox."),
+      ortam_managed: z.boolean().optional().describe("Derive starts jobs directly through Ortam."),
       ortam_host: z.boolean().describe("This agent runs on its creator's Ortam host."),
       computer: z
         .string()

@@ -1905,6 +1905,10 @@
             ],
             "description": "Where its jobs run: the owner's runner or MCP session, or a Derive sandbox."
           },
+          "ortam_managed": {
+            "type": "boolean",
+            "description": "Derive starts jobs directly through Ortam."
+          },
           "ortam_host": {
             "type": "boolean",
             "description": "This agent runs on its creator's Ortam host."
