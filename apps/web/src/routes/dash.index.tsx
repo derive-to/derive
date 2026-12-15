@@ -11,7 +11,7 @@ function DashboardsPage() {
   useDocumentTitle("Dashboards")
   return (
     <PageShell width="wide" className="flex flex-col gap-5">
-      <PageHeader title="Dashboards" subtitle="Numbers about this workspace, kept up to date." />
+      <PageHeader title="Dashboards" />
       <DashboardsIndex />
     </PageShell>
   )

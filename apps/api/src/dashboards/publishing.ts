@@ -3,6 +3,7 @@ import {
   artifactHref,
   ask,
   dashboard,
+  filter,
   measure,
   number,
   over,
@@ -14,13 +15,12 @@ import {
 const versions = measure("m_n", "version.count")
 
 /**
- * What the workspace published, by whom, and how. Every tile reads versions, so a click on any
- * of them drills the same rows; a new artifact is its first version.
+ * Each tile reads published versions. A new artifact is its first version.
  */
 export const PUBLISHING = dashboard(
   "publishing",
   "Publishing",
-  "What the workspace published, by whom, and how.",
+  "Track new artifacts, revisions and the people and agents behind them.",
   [
     {
       height: 2,
@@ -48,7 +48,7 @@ export const PUBLISHING = dashboard(
           "publishers",
           3,
           number(
-            "People publishing",
+            "Publishers",
             ask("version", {
               measures: [measure("m_p", "version.publishers")],
               time: againstBefore("version"),
@@ -59,17 +59,18 @@ export const PUBLISHING = dashboard(
           "byAgents",
           3,
           number(
-            "Published by agents",
+            "Agent share",
             ask("version", {
               measures: [
                 {
                   ...measure("m_part", "version.count"),
+                  label: "Agent versions",
                   filter: where("agents", "version.madeBy", "Agents"),
                 },
-                measure("m_whole", "version.count"),
+                { ...measure("m_whole", "version.count"), label: "All versions" },
               ],
               ...share("Share by agents"),
-              time: over("version"),
+              time: againstBefore("version"),
             }),
           ),
         ],
@@ -100,7 +101,7 @@ export const PUBLISHING = dashboard(
           4,
           {
             kind: "bar",
-            title: "By source",
+            title: "Publishing sources",
             queries: {
               main: ask("version", {
                 measures: [versions],
@@ -121,7 +122,7 @@ export const PUBLISHING = dashboard(
           5,
           {
             kind: "bar",
-            title: "Top publishers",
+            title: "Versions by publisher",
             queries: {
               main: ask("version", {
                 measures: [versions],
@@ -138,13 +139,13 @@ export const PUBLISHING = dashboard(
           7,
           {
             kind: "list",
-            title: "Most revised",
+            title: "Artifacts with the most versions",
             queries: {
               main: ask("version", {
                 measures: [versions],
                 dimensions: [
                   { id: "t", member: "version.artifact.title" },
-                  { id: "k", member: "version.artifact.kind" },
+                  { id: "k", member: "version.artifact.format" },
                   { id: "s", member: "version.artifact.shortId" },
                 ],
                 time: over("version"),
@@ -162,5 +163,9 @@ export const PUBLISHING = dashboard(
         ],
       ],
     },
+  ],
+  [
+    filter("publisher", "Publisher", "version.author"),
+    filter("source", "Source", "version.source"),
   ],
 )

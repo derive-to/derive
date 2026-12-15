@@ -1,4 +1,15 @@
-import { againstBefore, ask, dashboard, measure, number, over, share, top, where } from "./parts"
+import {
+  againstBefore,
+  ask,
+  dashboard,
+  filter,
+  measure,
+  number,
+  over,
+  share,
+  top,
+  where,
+} from "./parts"
 
 const runs = measure("m_n", "job.count")
 
@@ -13,13 +24,14 @@ const runList = (title: string, status: string, empty: string, inRange: boolean)
         { id: "a", member: "job.agent" },
         { id: "b", member: "job.askedBy" },
         { id: "i", member: "job.id" },
+        { id: "started", member: "job.createdAt" },
       ],
       filters: where("f", "job.status", status),
       ...(inRange ? { time: over("job") } : {}),
-      ...top("m_n", 6),
+      ...top("started", 12),
     }),
   },
-  display: { title: "a", subtitle: ["b"], avatar: "a", meta: "-", href: "/tasks/{i}", empty },
+  display: { title: "a", subtitle: ["b"], avatar: "a", meta: "started", href: "/tasks/{i}", empty },
 })
 
 /**
@@ -29,7 +41,7 @@ const runList = (title: string, status: string, empty: string, inRange: boolean)
 export const AGENTS = dashboard(
   "agents",
   "Agents",
-  "What agents did for the workspace, and what is waiting on a person.",
+  "Success rate counts finished runs. The waiting list includes runs from all dates.",
   [
     {
       height: 2,
@@ -43,30 +55,35 @@ export const AGENTS = dashboard(
           "succeeded",
           3,
           number(
-            "Succeeded",
+            "Success rate",
             ask("job", {
               measures: [measure("m_part", "job.succeeded"), measure("m_whole", "job.finished")],
               ...share("Succeeded"),
-              time: over("job"),
+              time: againstBefore("job"),
             }),
           ),
         ],
         [
           "waiting",
           3,
-          number("Waiting on someone", ask("job", { measures: [measure("m_w", "job.waiting")] })),
+          number("Waiting now", ask("job", { measures: [measure("m_w", "job.waiting")] })),
         ],
         [
           "typical",
           3,
           number(
-            "Typical run",
+            "Median duration",
             ask("job", {
               measures: [measure("m_t", "job.typical")],
               calc: [
-                { id: "c_t", formula: { ref: "m_t" }, format: "duration", label: "Typical run" },
+                {
+                  id: "c_t",
+                  formula: { ref: "m_t" },
+                  format: "duration",
+                  label: "Median duration",
+                },
               ],
-              time: over("job"),
+              time: againstBefore("job"),
             }),
           ),
         ],
@@ -77,10 +94,10 @@ export const AGENTS = dashboard(
       tiles: [
         [
           "perDay",
-          8,
+          7,
           {
             kind: "bar",
-            title: "Runs per day",
+            title: "Daily runs by status",
             queries: {
               main: ask("job", {
                 measures: [runs],
@@ -101,7 +118,7 @@ export const AGENTS = dashboard(
         ],
         [
           "byAgent",
-          4,
+          5,
           {
             kind: "bar",
             title: "Runs by agent",
@@ -125,7 +142,7 @@ export const AGENTS = dashboard(
           "waitingList",
           6,
           runList(
-            "Waiting on someone",
+            "Waiting for input",
             "Waiting on someone",
             "Nothing is waiting on anyone.",
             false,
@@ -135,4 +152,5 @@ export const AGENTS = dashboard(
       ],
     },
   ],
+  [filter("agent", "Agent", "job.agent"), filter("asker", "Asked by", "job.askedBy")],
 )

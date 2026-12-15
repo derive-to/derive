@@ -3,8 +3,10 @@ import {
   artifactHref,
   ask,
   dashboard,
+  filter,
   measure,
   number,
+  over,
   share,
   top,
   where,
@@ -20,7 +22,7 @@ const live = where("live", "artifact.archived", false)
 export const HEALTH = dashboard(
   "health",
   "Workspace health",
-  "Whether the workspace is used, kept tidy, and answered.",
+  "Activity counts opens, comments and versions published by people. Member totals cover the whole workspace.",
   [
     {
       height: 2,
@@ -37,41 +39,35 @@ export const HEALTH = dashboard(
           ),
         ],
         [
-          "members",
-          2,
-          number("Members", ask("member", { measures: [measure("m_m", "member.count")] })),
-        ],
-        [
-          "openThreads",
-          2,
-          number("Open threads", ask("thread", { measures: [measure("m_o", "thread.open")] })),
-        ],
-        [
-          "loose",
+          "actions",
           3,
           number(
-            "Not in a collection",
-            ask("artifact", {
-              measures: [
-                {
-                  ...measure("m_part", "artifact.count"),
-                  filter: where("out", "artifact.inCollection", false),
-                },
-                measure("m_whole", "artifact.count"),
-              ],
-              filters: live,
-              ...share("Not in a collection"),
+            "Actions",
+            ask("activity", {
+              measures: [measure("m_n", "activity.count")],
+              time: againstBefore("activity"),
             }),
           ),
         ],
         [
-          "quiet",
-          2,
+          "newArtifacts",
+          3,
           number(
-            "Gone quiet",
+            "New artifacts",
             ask("artifact", {
-              measures: [measure("m_q", "artifact.count")],
-              filters: { id: "f", all: [live, where("isQuiet", "artifact.quiet", true)] },
+              measures: [measure("m_n", "artifact.count")],
+              time: againstBefore("artifact"),
+            }),
+          ),
+        ],
+        [
+          "newThreads",
+          3,
+          number(
+            "Threads started",
+            ask("thread", {
+              measures: [measure("m_n", "thread.count")],
+              time: againstBefore("thread"),
             }),
           ),
         ],
@@ -85,39 +81,94 @@ export const HEALTH = dashboard(
           8,
           {
             kind: "line",
-            title: "Active people per week",
+            title: "Weekly active people",
             queries: {
               main: ask("activity", {
                 measures: [measure("m_p", "activity.people")],
                 time: {
-                  dimension: "activity.createdAt",
-                  range: { last: 12, unit: "week", includeCurrent: true },
+                  ...over("activity"),
                   grain: "week",
                 },
                 fill: "zero",
               }),
             },
-            display: { keepDateRange: true },
           },
         ],
         [
           "byKind",
           4,
           {
-            kind: "bar",
-            title: "New artifacts by kind",
+            kind: "parts",
+            title: "New artifacts by format",
             queries: {
               main: ask("artifact", {
                 measures: [measure("m_n", "artifact.count")],
-                dimensions: [{ id: "k", member: "artifact.kind" }],
-                time: {
-                  dimension: "artifact.createdAt",
-                  range: { last: 30, unit: "day", includeCurrent: true },
-                },
-                ...top("m_n", 6),
+                dimensions: [{ id: "k", member: "artifact.format" }],
+                time: over("artifact"),
+                ...top("m_n", 5),
+                other: true,
               }),
             },
           },
+          [
+            "byAction",
+            {
+              kind: "parts",
+              title: "Types of activity",
+              queries: {
+                main: ask("activity", {
+                  measures: [measure("m_n", "activity.count")],
+                  dimensions: [{ id: "action", member: "activity.act" }],
+                  time: over("activity"),
+                }),
+              },
+            },
+          ],
+        ],
+      ],
+    },
+    {
+      height: 2,
+      tiles: [
+        [
+          "members",
+          3,
+          number("Members", ask("member", { measures: [measure("m_m", "member.count")] })),
+        ],
+        [
+          "openThreads",
+          3,
+          number("Open threads", ask("thread", { measures: [measure("m_o", "thread.open")] })),
+        ],
+        [
+          "loose",
+          3,
+          number(
+            "Outside collections",
+            ask("artifact", {
+              measures: [
+                {
+                  ...measure("m_part", "artifact.count"),
+                  label: "Uncollected artifacts",
+                  filter: where("out", "artifact.inCollection", false),
+                },
+                { ...measure("m_whole", "artifact.count"), label: "Active artifacts" },
+              ],
+              filters: live,
+              ...share("Outside collections"),
+            }),
+          ),
+        ],
+        [
+          "quiet",
+          3,
+          number(
+            "No update in 90 days",
+            ask("artifact", {
+              measures: [measure("m_q", "artifact.count")],
+              filters: { id: "f", all: [live, where("isQuiet", "artifact.quiet", true)] },
+            }),
+          ),
         ],
       ],
     },
@@ -129,7 +180,7 @@ export const HEALTH = dashboard(
           6,
           {
             kind: "list",
-            title: "Oldest open threads",
+            title: "Oldest threads · days open",
             queries: {
               main: ask("thread", {
                 measures: [measure("m_d", "thread.age")],
@@ -138,9 +189,10 @@ export const HEALTH = dashboard(
                   { id: "t", member: "thread.artifact.title" },
                   { id: "s", member: "thread.artifact.shortId" },
                   { id: "b", member: "thread.author" },
+                  { id: "i", member: "thread.id" },
                 ],
                 filters: where("o", "thread.state", "open"),
-                ...top("m_d", 6),
+                ...top("m_d", 10),
               }),
             },
             display: {
@@ -148,8 +200,8 @@ export const HEALTH = dashboard(
               subtitle: ["t", "b"],
               avatar: "b",
               meta: "m_d",
-              href: artifactHref("s"),
-              empty: "Every thread is answered.",
+              href: `${artifactHref("s")}?comment={i}`,
+              empty: "No open threads.",
             },
           },
         ],
@@ -158,17 +210,17 @@ export const HEALTH = dashboard(
           6,
           {
             kind: "list",
-            title: "Gone quiet",
+            title: "Inactive artifacts · days since update",
             queries: {
               main: ask("artifact", {
                 measures: [measure("m_d", "artifact.idle")],
                 dimensions: [
                   { id: "t", member: "artifact.title" },
-                  { id: "k", member: "artifact.kind" },
+                  { id: "k", member: "artifact.format" },
                   { id: "s", member: "artifact.shortId" },
                 ],
                 filters: { id: "f", all: [live, where("isQuiet", "artifact.quiet", true)] },
-                ...top("m_d", 6),
+                ...top("m_d", 10),
               }),
             },
             display: {
@@ -176,11 +228,20 @@ export const HEALTH = dashboard(
               subtitle: ["k"],
               meta: "m_d",
               href: artifactHref("s"),
-              empty: "Nothing has gone quiet.",
+              empty: "All active artifacts have a version in the last 90 days.",
             },
           },
         ],
       ],
     },
+  ],
+  [
+    filter(
+      "format",
+      "Format",
+      "artifact.format",
+      "activity.artifact.format",
+      "thread.artifact.format",
+    ),
   ],
 )

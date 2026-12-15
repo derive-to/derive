@@ -3,6 +3,7 @@ import {
   artifactHref,
   ask,
   dashboard,
+  filter,
   measure,
   number,
   over,
@@ -18,7 +19,7 @@ import {
 export const READING = dashboard(
   "reading",
   "Reading",
-  "Who reads what the workspace publishes, and what nobody opened.",
+  "First opens count each reader once per artifact. Read-through shows how many stayed to read.",
   [
     {
       height: 2,
@@ -35,7 +36,7 @@ export const READING = dashboard(
           "readers",
           3,
           number(
-            "Readers",
+            "First opens",
             ask("visit", {
               measures: [measure("m_r", "visit.readers")],
               time: againstBefore("visit"),
@@ -46,11 +47,11 @@ export const READING = dashboard(
           "readThrough",
           3,
           number(
-            "Read through",
+            "Read-through rate",
             ask("visit", {
               measures: [measure("m_part", "visit.read"), measure("m_whole", "visit.readers")],
               ...share("Read through"),
-              time: over("visit"),
+              time: againstBefore("visit"),
             }),
           ),
         ],
@@ -58,14 +59,14 @@ export const READING = dashboard(
           "unread",
           3,
           number(
-            "New, not read yet",
+            "Still unread by others",
             ask("artifact", {
               measures: [measure("m_n", "artifact.count")],
               filters: {
                 id: "f",
                 all: [where("u", "artifact.unread", true), where("a", "artifact.archived", false)],
               },
-              time: over("artifact"),
+              time: againstBefore("artifact"),
             }),
           ),
         ],
@@ -78,7 +79,7 @@ export const READING = dashboard(
           "perDay",
           8,
           {
-            kind: "line",
+            kind: "area",
             title: "Views per day",
             queries: {
               main: ask("view", {
@@ -94,8 +95,8 @@ export const READING = dashboard(
           "from",
           4,
           {
-            kind: "bar",
-            title: "Where views come from",
+            kind: "parts",
+            title: "Share of views",
             queries: {
               main: ask("view", {
                 measures: [measure("m_n", "view.count")],
@@ -104,6 +105,20 @@ export const READING = dashboard(
               }),
             },
           },
+          [
+            "confirmed",
+            {
+              kind: "parts",
+              title: "Did readers stay to read?",
+              queries: {
+                main: ask("visit", {
+                  measures: [measure("m_r", "visit.readers")],
+                  dimensions: [{ id: "read", member: "visit.readThrough" }],
+                  time: over("visit"),
+                }),
+              },
+            },
+          ],
         ],
       ],
     },
@@ -115,17 +130,17 @@ export const READING = dashboard(
           6,
           {
             kind: "list",
-            title: "Most read",
+            title: "Most readers",
             queries: {
               main: ask("visit", {
                 measures: [measure("m_r", "visit.readers")],
                 dimensions: [
                   { id: "t", member: "visit.artifact.title" },
-                  { id: "k", member: "visit.artifact.kind" },
+                  { id: "k", member: "visit.artifact.format" },
                   { id: "s", member: "visit.artifact.shortId" },
                 ],
                 time: over("visit"),
-                ...top("m_r", 6),
+                ...top("m_r", 10),
               }),
             },
             display: {
@@ -142,13 +157,13 @@ export const READING = dashboard(
           6,
           {
             kind: "list",
-            title: "Published, not read yet",
+            title: "Unread by others · days since update",
             queries: {
               main: ask("artifact", {
                 measures: [measure("m_d", "artifact.idle")],
                 dimensions: [
                   { id: "t", member: "artifact.title" },
-                  { id: "k", member: "artifact.kind" },
+                  { id: "k", member: "artifact.format" },
                   { id: "s", member: "artifact.shortId" },
                 ],
                 filters: {
@@ -159,7 +174,7 @@ export const READING = dashboard(
                   ],
                 },
                 time: over("artifact"),
-                ...top("m_d", 6),
+                ...top("m_d", 10),
               }),
             },
             display: {
@@ -167,11 +182,12 @@ export const READING = dashboard(
               subtitle: ["k"],
               meta: "m_d",
               href: artifactHref("s"),
-              empty: "Everything published in this range has a reader.",
+              empty: "No unread artifacts in this range.",
             },
           },
         ],
       ],
     },
   ],
+  [filter("format", "Format", "artifact.format", "view.artifact.format", "visit.artifact.format")],
 )

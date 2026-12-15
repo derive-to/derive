@@ -38,6 +38,7 @@ const published = (label: string) =>
   ({ kind: "time", column: "created_at", storage: "text_parseable", label }) as const
 const text = (column: string, label: string) =>
   ({ kind: "string", column, collation: "binary", label }) as const
+const artifactTitle = { ...text("artifact_title", "Artifact"), drill: false } as const
 
 /**
  * What the workspace's dashboards can count: artifacts, the versions published to them, who
@@ -62,6 +63,17 @@ export const dashboardsModel = defineModel({
       in: "main",
       sql: `
         SELECT a.id, a.short_id, a.org_id, a.title, a.kind, a.created_at,
+          CASE WHEN a.import_source = 'arxiv' THEN 'arXiv'
+            WHEN a.current_content_type = 'derive/files' THEN 'Files'
+            WHEN a.current_content_type = 'derive/skill' THEN 'Skill'
+            WHEN a.current_content_type IN ('derive/latex', 'text/x-latex') THEN 'LaTeX'
+            WHEN a.kind = 'bundle' THEN 'Site'
+            WHEN a.current_content_type = 'text/x-derive-deck' THEN 'Deck'
+            WHEN a.current_content_type = 'text/x-derive-video' THEN 'Video'
+            WHEN a.current_content_type = 'text/x-derive-linked-bundle' THEN 'Bundle'
+            WHEN a.current_content_type = 'text/markdown' THEN 'Markdown'
+            WHEN a.current_content_type LIKE 'text/html%' THEN 'HTML'
+            ELSE 'Document' END AS format,
           a.archived_at IS NOT NULL AS archived,
           a.first_foreign_view_at IS NULL AS unread,
           EXISTS (SELECT 1 FROM collection_item ci WHERE ci.artifact_id = a.id) AS in_collection,
@@ -74,7 +86,7 @@ export const dashboardsModel = defineModel({
       key: ["id", "short_id"],
       time: "createdAt",
       // What a drill breaks down by, in this order.
-      drill: { prefer: ["kind"] },
+      drill: { prefer: ["format", "title"] },
       tenant: { columns: { org: "org_id" } },
       policy: "visible",
       noun: { one: "artifact", other: "artifacts" },
@@ -92,6 +104,7 @@ export const dashboardsModel = defineModel({
         title: { kind: "string", column: "title", collation: "ci", label: "Title" },
         shortId: { ...text("short_id", "Link"), drill: false },
         kind: text("kind", "Kind"),
+        format: text("format", "Format"),
         archived: { kind: "boolean", column: "archived", label: "Archived", drill: false },
         unread: {
           kind: "boolean",
@@ -114,17 +127,19 @@ export const dashboardsModel = defineModel({
           label: "Last version",
         },
       },
-      records: { order: [["createdAt", "desc"]], columns: ["title", "kind", "createdAt"] },
+      records: { order: [["createdAt", "desc"]], columns: ["title", "format", "createdAt"] },
     },
     version: {
       in: "main",
       sql: `
-        SELECT v.*, a.short_id AS artifact_short_id
+        SELECT v.*, a.short_id AS artifact_short_id, a.title AS artifact_title
         FROM version v JOIN artifact a ON a.id = v.artifact_id`,
-      key: ["id", "artifact_short_id"],
+      key: ["id", "artifact_short_id", "n"],
       time: "createdAt",
       // What a drill breaks down by, in this order.
-      drill: { prefer: ["madeBy", "author", "source", "agent", "artifact.kind", "artifact.title"] },
+      drill: {
+        prefer: ["madeBy", "author", "source", "agent", "artifact.format", "artifact.title"],
+      },
       ...throughArtifact,
       noun: { one: "version", other: "versions" },
       measures: {
@@ -137,6 +152,7 @@ export const dashboardsModel = defineModel({
         },
       },
       dimensions: {
+        title: artifactTitle,
         author: text("author", "Person"),
         number: { kind: "number", column: "n", label: "Version number" },
         source: labelled(
@@ -170,13 +186,18 @@ export const dashboardsModel = defineModel({
       },
       records: {
         order: [["createdAt", "desc"]],
-        columns: ["author", "madeBy", "source", "createdAt"],
+        title: "title",
+        columns: ["title", "author", "number", "madeBy", "source", "createdAt"],
       },
     },
     view: {
-      table: "view",
+      sql: `
+        SELECT v.id, v.artifact_id, v.viewer_kind, v.created_at,
+          a.short_id AS artifact_short_id, a.title AS artifact_title
+        FROM view v JOIN artifact a ON a.id = v.artifact_id`,
       in: "main",
-      key: ["id"],
+      key: ["id", "artifact_short_id"],
+      records: { title: "title", columns: ["title", "from", "createdAt"] },
       time: "createdAt",
       // What a drill breaks down by, in this order.
       drill: { prefer: ["from", "artifact.title"] },
@@ -184,6 +205,7 @@ export const dashboardsModel = defineModel({
       noun: { one: "view", other: "views" },
       measures: { count: { kind: "count", merge: "sum", label: "Views" } },
       dimensions: {
+        title: artifactTitle,
         from: labelled("viewer_kind", [[["user"], "Members"]], "Shared links", "From"),
         createdAt: published("Viewed"),
       },
@@ -196,7 +218,8 @@ export const dashboardsModel = defineModel({
         SELECT v.artifact_id || ':' || v.viewer AS id, v.artifact_id, v.viewer, v.viewer_kind,
           min(v.created_at) AS created_at, count(*) AS views,
           bool_or(r.viewer IS NOT NULL) AS read_through,
-          max(coalesce(u.name, 'Visitor')) AS reader, max(a.short_id) AS artifact_short_id
+          max(coalesce(u.name, 'Visitor')) AS reader, max(a.short_id) AS artifact_short_id,
+          max(a.title) AS artifact_title
         FROM view v
         JOIN artifact a ON a.id = v.artifact_id
         LEFT JOIN view_read r ON r.artifact_id = v.artifact_id AND r.viewer = v.viewer
@@ -209,6 +232,7 @@ export const dashboardsModel = defineModel({
       drill: { prefer: ["readThrough", "artifact.title"] },
       ...throughArtifact,
       noun: { one: "reader", other: "readers" },
+      records: { title: "title", columns: ["title", "readThrough", "createdAt"] },
       measures: {
         readers: { kind: "count", merge: "sum", label: "Readers" },
         read: {
@@ -226,6 +250,7 @@ export const dashboardsModel = defineModel({
         },
       },
       dimensions: {
+        title: artifactTitle,
         reader: { ...text("reader", "Reader"), sensitive: true },
         readThrough: { kind: "boolean", column: "read_through", label: "Read through" },
         createdAt: published("First opened"),
@@ -320,6 +345,7 @@ export const dashboardsModel = defineModel({
       },
       records: {
         order: [["createdAt", "desc"]],
+        title: "agent",
         columns: ["agent", "status", "askedBy", "createdAt"],
       },
     },
@@ -339,6 +365,7 @@ export const dashboardsModel = defineModel({
       drill: { prefer: ["state", "author", "artifact.title"] },
       ...throughArtifact,
       noun: { one: "thread", other: "threads" },
+      records: { title: "excerpt", columns: ["excerpt", "author", "state", "createdAt"] },
       measures: {
         count: { kind: "count", merge: "sum", label: "Threads" },
         open: {
@@ -350,6 +377,7 @@ export const dashboardsModel = defineModel({
         age: { kind: "max", of: "age_days", numeric: WHOLE, merge: "max", label: "Days open" },
       },
       dimensions: {
+        id: { ...text("id", "Thread ID"), drill: false },
         state: text("state", "State"),
         author: text("author", "Started by"),
         excerpt: { ...text("excerpt", "Thread"), drill: false },
@@ -361,7 +389,7 @@ export const dashboardsModel = defineModel({
       in: "main",
       sql: `
         SELECT x.id, x.artifact_id, x.person_id, x.act, x.created_at, coalesce(u.name, 'Someone') AS person,
-          a.short_id AS artifact_short_id
+          a.short_id AS artifact_short_id, a.title AS artifact_title
         FROM (
           SELECT 'v:' || id AS id, artifact_id, author_id AS person_id, 'Published' AS act, created_at
             FROM version WHERE author_id IS NOT NULL AND agent_id IS NULL
@@ -379,18 +407,24 @@ export const dashboardsModel = defineModel({
       // What a drill breaks down by, in this order.
       drill: { prefer: ["person", "act", "artifact.title"] },
       ...throughArtifact,
+      noun: { one: "action", other: "actions" },
+      records: { title: "title", columns: ["title", "person", "act", "createdAt"] },
       measures: {
         people: { kind: "count", distinct: "person_id", merge: "none", label: "Active people" },
         count: { kind: "count", merge: "sum", label: "Actions" },
       },
       dimensions: {
+        title: artifactTitle,
         person: text("person", "Person"),
         act: text("act", "Did"),
         createdAt: published("When"),
       },
     },
     member: {
-      table: "membership",
+      sql: `
+        SELECT m.id, m.org_id, m.role, m.created_at, u.name
+        FROM membership m LEFT JOIN "user" u ON u.id = m.user_id`,
+      records: { title: "name", columns: ["name", "role", "createdAt"] },
       in: "main",
       key: ["id"],
       time: "createdAt",
@@ -401,6 +435,7 @@ export const dashboardsModel = defineModel({
       noun: { one: "member", other: "members" },
       measures: { count: { kind: "count", merge: "sum", label: "Members" } },
       dimensions: {
+        name: { ...text("name", "Member"), drill: false },
         role: text("role", "Seat"),
         createdAt: published("Joined"),
       },
