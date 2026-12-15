@@ -38,7 +38,6 @@ export default defineConfig({
           output: {
             entryFileNames: "assets/[name]-[hash:12].js",
             chunkFileNames: "assets/[name]-[hash:12].js",
-            assetFileNames: "assets/[name]-[hash:12][extname]",
           },
         },
       },
@@ -51,6 +50,8 @@ export default defineConfig({
     manifest: true,
     rollupOptions: {
       output: {
+        // The server prerenders font preload URLs. Both builds must name assets identically.
+        assetFileNames: "assets/[name]-[hash:12][extname]",
         // Keep React/runtime in its own vendor chunk so app changes don't bust
         // its cache (and the entry chunk stays lean) — React 19's react-dom would
         // otherwise fold into the entry.
