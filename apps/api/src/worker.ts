@@ -13,6 +13,7 @@ import {
 } from "./edge-deps"
 import { hyperdriveConn, livePgPool, requestPg } from "./edge-pg"
 import { ortamFromEnv, runtimeFromEnv, subdomainBaseFromEnv } from "./lib/env"
+import { IMMUTABLE_CACHE } from "./lib/http"
 import { graphAware, graphPass } from "./lib/job-graph"
 import { machineDepsFrom, machinePass } from "./lib/job-machine"
 import { jobTick } from "./lib/jobs"
@@ -199,8 +200,16 @@ const appHostRequest = (req: Request, env: Env): boolean => {
 
 const needsApp = (path: string): boolean => isApiPath(path) || isServerRenderedPath(path)
 
-const assetResponse = (req: Request, env: Env, path: string): Promise<Response> =>
-  env.ASSETS.fetch(new URL(path, req.url).toString()) as unknown as Promise<Response>
+const assetResponse = async (req: Request, env: Env, path: string): Promise<Response> => {
+  const asset = (await env.ASSETS.fetch(new URL(path, req.url).toString())) as unknown as Response
+  if (!path.startsWith("/assets/")) return asset
+
+  // A deployment can briefly miss a chunk. A path-only _headers rule also caches
+  // that miss for a year, so only pin successful responses from the current build.
+  const response = new Response(req.method === "HEAD" ? null : asset.body, asset)
+  response.headers.set("Cache-Control", asset.ok ? IMMUTABLE_CACHE : "no-store")
+  return response
+}
 
 const staticNotFound = async (req: Request, env: Env): Promise<Response> => {
   const page = await assetResponse(req, env, "/404")
@@ -219,9 +228,7 @@ export default {
     // The static namespaces (/assets, /brand) are worker-first solely so
     // vanity/draft hosts can reach domain mode (Static Assets routing is host-blind
     // — see serve-web.ts STATIC_NAMESPACE_PREFIXES). Everything that is NOT a
-    // vanity host gets the platform's asset serving back verbatim, before any DB
-    // binding — the app host, its app.* alias, workers.dev, and every custom
-    // domain behave exactly as they did when these paths never hit the Worker.
+    // vanity host gets static files before any database binding.
     // URL-string fetch sidesteps the workers-types/DOM Request dualism; assets
     // are GET/HEAD-only so nothing else is intercepted.
     if (navigation && staticNamespacePassthrough(req, env))

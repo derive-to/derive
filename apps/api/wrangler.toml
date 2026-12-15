@@ -229,20 +229,13 @@ crons = ["* * * * *"]
 # the API (no CORS, first-party cookies). Prepare the build first:
 # `pnpm --filter @derive/api build:web` (builds apps/web and preps dist/client for Workers:
 # _shell.html -> index.html, drops the Pages _redirects).
-# The API/data paths run the Worker first; so do /artifacts/* and /users/* — the share + profile
-# URLs, where the Worker serves the SPA shell with per-artifact / per-profile OG/unfurl
-# meta injected for crawlers (it reads the shell via the ASSETS binding). Every other
-# path serves a static asset,
-# and non-asset routes fall back to the SPA shell (index.html) so the client router
-# owns the page. The SPA is the one and only frontend (no server-rendered viewer).
 [assets]
 directory = "../web/dist/client"
 binding = "ASSETS"
-# Route every navigation through the Worker so unknown URLs can return a real
-# 404 instead of Cloudflare's SPA-mode 200 shell. worker.ts sends known client
-# routes and exact static files back through ASSETS without touching the database.
+# The Worker explicitly requests "/" for known client routes. A missing file
+# must return 404. A shell served under /assets/* would be cached for a year.
 run_worker_first = true
-not_found_handling = "single-page-application"
+not_found_handling = "none"
 
 # The public site (derive.to's marketing pages, blog and trust files), a separate
 # Worker from the derive-to/site repository. Bound here so the app stays the one

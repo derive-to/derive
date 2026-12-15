@@ -29,6 +29,21 @@ export default defineConfig({
   resolve: {
     alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
   },
+  // Older deployments could cache the HTML shell for a missing file for a year.
+  // Longer hashes give even unchanged client files fresh URLs on the first fixed deploy.
+  environments: {
+    client: {
+      build: {
+        rollupOptions: {
+          output: {
+            entryFileNames: "assets/[name]-[hash:12].js",
+            chunkFileNames: "assets/[name]-[hash:12].js",
+            assetFileNames: "assets/[name]-[hash:12][extname]",
+          },
+        },
+      },
+    },
+  },
   build: {
     // Emit .vite/manifest.json so the bundle budget can tell the eager critical
     // path (entry + its static-import closure) apart from lazy route chunks, and
