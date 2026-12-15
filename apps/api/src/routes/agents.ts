@@ -177,6 +177,8 @@ export const agentRoutes = (ctx: AppContext) => {
       description: a.description,
       instructions_short_id: extra.instructions_short_id ?? null,
       machine: a.machine,
+      computer: a.computer,
+      ortam_host: a.ortam_host === 1,
       runtime:
         a.machine === "derive" && deps.runtime && !retiredSandbox(a)
           ? {
@@ -267,6 +269,12 @@ export const agentRoutes = (ctx: AppContext) => {
       machine: z
         .enum(["owner", "derive"])
         .describe("Where its jobs run: the owner's runner or MCP session, or a Derive sandbox."),
+      ortam_host: z.boolean().describe("This agent runs on its creator's Ortam host."),
+      computer: z
+        .string()
+        .nullable()
+        .optional()
+        .describe("The computer pinned to this owner runner."),
       provider: z.enum(["claude-code", "codex"]).describe("Which coding agent runs its jobs."),
       runtime: z
         .object({
@@ -595,6 +603,7 @@ export const agentRoutes = (ctx: AppContext) => {
       .refine((s) => s.trim() !== "", "name required"),
     role: z.enum(["viewer", "commenter", "editor"]).optional(),
     schedule: ScheduleInput.optional(),
+    ortam_host: z.boolean().optional().describe("Use your Ortam host with a saved model account."),
     account_id: z.string().min(1).max(64).nullable().optional(),
   })
 
@@ -607,13 +616,14 @@ export const agentRoutes = (ctx: AppContext) => {
       method: "post",
       path: "/v1/agents",
       tags: ["Agents"],
-      summary: "Create an agent and mint its key (returned once).",
+      summary: "Create an agent. Ortam hosts use your login instead of an agent key.",
       request: {
         body: { required: true, content: { "application/json": { schema: CreateAgentInput } } },
       },
       responses: {
         201: {
-          description: "The created agent, its key (shown only here), and how to run it.",
+          description:
+            "The created agent, its one-time key (empty for Ortam hosts), and how to run it.",
           content: {
             "application/json": {
               schema: Agent.extend({
@@ -631,6 +641,12 @@ export const agentRoutes = (ctx: AppContext) => {
       if (org instanceof Response) return bail(org)
       const b = await readJson(c, CreateAgentInput)
       if (b instanceof Response) return bail(b)
+      if (b.ortam_host) {
+        const human = await ctx.requireDirectHuman(c)
+        if (human instanceof Response) return bail(human)
+        if (b.machine === "derive" || !b.account_id)
+          return bail(fail(c, 400, "An Ortam host needs an owner agent and a saved model account."))
+      }
       const name = b.name.trim()
       const asked: Role | null =
         b.role === "viewer" || b.role === "commenter" || b.role === "editor" ? b.role : null
@@ -690,11 +706,12 @@ export const agentRoutes = (ctx: AppContext) => {
           description: b.description ?? null,
           instructions_artifact_id: instructionsId,
           machine: b.machine ?? "owner",
+          ortam_host: b.ortam_host ? 1 : 0,
           provider: b.provider ?? "claude-code",
           model: b.model ?? null,
           effort: b.effort ?? null,
           sandbox_json: sandboxJson(b.sandbox) ?? null,
-          ask_policy: b.ask_policy ?? "workspace",
+          ask_policy: b.ask_policy ?? (b.ortam_host ? "invited" : "workspace"),
           spend_policy: b.spend_policy ?? "asker",
           write_policy: b.write_policy ?? "publish",
           connection_ids_json: b.connection_ids?.length ? JSON.stringify(b.connection_ids) : null,
@@ -726,7 +743,7 @@ export const agentRoutes = (ctx: AppContext) => {
         : null
       const server = deps.baseUrl?.replace(/\/+$/, "") ?? "https://derive.to"
       const runner_command =
-        agent.machine === "owner"
+        agent.machine === "owner" && !agent.ortam_host
           ? `DERIVE_TOKEN=${token} npx -y @derive-to/cli runner serve --agent ${agent.id} --server ${server}`
           : null
       // The only place the raw key is ever exposed.
@@ -736,7 +753,7 @@ export const agentRoutes = (ctx: AppContext) => {
             instructions_short_id: b.instructions_short_id ?? null,
             sources: await sourcesOfOne(agent),
           })),
-          token,
+          token: agent.ortam_host ? "" : token,
           runner_command,
           trigger: trigger ? triggerJson(trigger) : null,
         },
@@ -845,6 +862,16 @@ export const agentRoutes = (ctx: AppContext) => {
           b.connection_ids ?? parseConnectionIds(agent.connection_ids_json),
         ))
       if (refused) return bail(fail(c, 400, refused))
+      if (agent.ortam_host && b.account_id === null)
+        return bail(fail(c, 400, "An Ortam host needs a saved model account."))
+      if (b.machine === "derive" && (agent.computer || agent.ortam_host))
+        return bail(
+          fail(
+            c,
+            409,
+            "This agent is pinned to a computer. Create a separate agent to run on Derive.",
+          ),
+        )
       if (b.machine === "derive" && !(await cloudEnabled(meta, deps.runtime, org)))
         return bail(
           fail(c, 400, "Connect boat.dev in Settings → Connections before using cloud agents"),
@@ -852,8 +879,15 @@ export const agentRoutes = (ctx: AppContext) => {
       if (b.machine && b.machine !== agent.machine && (await openJobs(org, agent.id)).length)
         return bail(fail(c, 409, "Finish or cancel open tasks before changing machines."))
       // An agent may run on its manager's own account or a shared one, never a teammate's.
-      if (b.account_id) {
-        const acct = await meta.getAccount(b.account_id)
+      const accountId = b.account_id ?? (agent.ortam_host && b.provider ? agent.account_id : null)
+      if (accountId) {
+        const acct = await meta.getAccount(accountId)
+        if (
+          agent.ortam_host &&
+          (who !== agent.created_by ||
+            acct?.provider !== ((b.provider ?? agent.provider) === "codex" ? "codex" : "claude"))
+        )
+          return bail(fail(c, 400, "The host owner must choose a matching model account."))
         if (
           !acct ||
           acct.status === "connecting" ||
@@ -1065,6 +1099,7 @@ export const agentRoutes = (ctx: AppContext) => {
     async (c) => {
       const target = await meta.getAgent(c.req.param("id"))
       if (!target || !(await managerOf(c, target))) return bail(fail(c, 404, "agent not found"))
+      if (target.ortam_host) return bail(fail(c, 409, "An Ortam host uses its creator's login."))
       const org = target.org_id
       // Same mint shape as registration; only the hash is stored. Identity, role,
       // hosting, and attribution are untouched — rotation is a credential event,

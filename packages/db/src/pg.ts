@@ -606,7 +606,19 @@ export class PgMetaStore implements MetaStore {
   createJob = this.agentModel.createJob
   getJob = this.agentModel.getJob
   listJobs = this.agentModel.listJobs
-  claimJobs = this.agentModel.claimJobs
+  private withOwnerRunner<T>(
+    id: string,
+    run: (store: ReturnType<typeof agentModelRepos>) => Promise<T>,
+  ) {
+    return this.db.transaction(async (tx) => {
+      await tx.execute(sql`SELECT id FROM agent WHERE id = ${id} FOR UPDATE`)
+      return run(agentModelRepos(async (q) => (await tx.execute(q)).rows, machineFilters))
+    })
+  }
+  bindAgentComputer: MetaStore["bindAgentComputer"] = (id, orgId, computer) =>
+    this.withOwnerRunner(id, (store) => store.bindAgentComputer(id, orgId, computer))
+  claimJobs: MetaStore["claimJobs"] = (id, ...args) =>
+    this.withOwnerRunner(id, (store) => store.claimJobs(id, ...args))
   claimJob = this.agentModel.claimJob
   updateJob = this.agentModel.updateJob
   countRunningJobs = this.agentModel.countRunningJobs

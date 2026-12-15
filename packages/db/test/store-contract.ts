@@ -3259,6 +3259,43 @@ export function runStoreContract(
       expect(await store.listAgentGrants(ORG, "u_share_ed")).toEqual([])
     })
 
+    it("reserves Ortam host jobs for the pinned runner even before enrollment", async () => {
+      const agent = await mkAgent({ ortam_host: 1 })
+      const job = await mkJob(agent.id)
+      const claim = (pin?: string) => store.claimJobs(agent.id, 1, at(600_000), at(0), [], pin)
+      expect(await store.updateAgent(agent.id, ORG, { machine: "derive" })).toBeNull()
+      expect(await claim()).toEqual([])
+      const computer = `derive-${agent.id}@${"a".repeat(32)}`
+      expect(await claim(computer)).toEqual([])
+      expect(await store.bindAgentComputer(agent.id, ORG, computer)).toMatchObject({ computer })
+      expect(await claim(computer)).toMatchObject([{ id: job.id }])
+    })
+
+    it("serializes computer enrollment with ordinary pulls and fences later claims", async () => {
+      const agent = await mkAgent()
+      const job = await mkJob(agent.id)
+      const computer = `runner@${"a".repeat(32)}`
+      const bind = () => store.bindAgentComputer(agent.id, ORG, computer)
+      const claim = (pin?: string) => store.claimJobs(agent.id, 10, at(600_000), at(0), [], pin)
+      const [bound, ordinary] = await Promise.all([bind(), claim()])
+      expect(Number(!!bound) + ordinary.length).toBe(1)
+      if (!bound) {
+        expect(ordinary[0]?.id).toBe(job.id)
+        expect(await bind()).toBeNull()
+        await store.updateJob(job.id, { status: "succeeded" })
+        expect(await bind()).toMatchObject({ computer })
+      }
+      expect(await store.updateAgent(agent.id, ORG, { machine: "derive" })).toBeNull()
+      await mkJob(agent.id)
+      await mkJob(agent.id)
+      expect(await claim()).toEqual([])
+      expect(await claim(`runner@${"b".repeat(32)}`)).toEqual([])
+      const claims = await Promise.all([claim(computer), claim(computer)])
+      expect(claims.flat()).toMatchObject([{ agent_id: agent.id, status: "running" }])
+      const { lost } = await store.reclaimStaleJobs(at(700_000), 3)
+      expect(lost.map((j) => j.id)).toContain(claims.flat()[0]?.id)
+    })
+
     it("claims an agent's queued jobs oldest first, disjointly, and not before scheduled_for", async () => {
       const a = await mkAgent()
       const other = await mkAgent()

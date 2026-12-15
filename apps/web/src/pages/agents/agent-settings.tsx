@@ -41,10 +41,12 @@ import { RunsOnField } from "./agent-runs-on"
 import { TriggersField } from "./agent-triggers"
 import {
   accountUsable,
-  machineOf,
+  isOrtamPin,
   modelChoices,
+  ortamName,
   ownerMachineName,
   runnerCommand,
+  runnerRecent,
   unavailableMachine,
   when,
 } from "./format"
@@ -67,6 +69,8 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
   const { me } = useAuth()
   const runtime = useQuery(agentRuntimeQuery())
   const unavailable = unavailableMachine(agent)
+  const computer = agent.machine === "owner" ? agent.computer : null
+  const ortam = agent.ortam_host || !!computer
   const noAccount = useNoAccount(agent, me?.id ?? "")
   const update = useApiMutation({
     mutationFn: (patch: AgentPatch) => api.updateAgent(agent.id, patch),
@@ -113,21 +117,43 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
           <Field label="Machine">Unavailable</Field>
         ) : (
           <Field label="Machine">
-            <Segmented
-              testId="agent-machine"
-              value={agent.machine}
-              disabled={!edit}
-              onChange={(v) => set({ machine: v as AgentDetail["machine"] })}
-              options={[
-                { value: "owner", label: ownerMachineName(agent.created_by, names) },
-                { value: "derive", label: "boat.dev", disabled: !runtime.data?.enabled },
-              ]}
-            />
+            {ortam ? (
+              <span className="break-all">{computer ? ortamName(computer) : "Ortam host"}</span>
+            ) : (
+              <Segmented
+                testId="agent-machine"
+                value={agent.machine}
+                disabled={!edit}
+                onChange={(v) => set({ machine: v as AgentDetail["machine"] })}
+                options={[
+                  { value: "owner", label: ownerMachineName(agent.created_by, names) },
+                  { value: "derive", label: "boat.dev", disabled: !runtime.data?.enabled },
+                ]}
+              />
+            )}
             {agent.machine === "owner" && (
               <Sub>
                 {agent.seen_at
-                  ? `${machineOf(agent, names).on ? "Connected" : "Last seen"} ${when(agent.seen_at)}`
+                  ? `${runnerRecent(agent.seen_at) ? "Connected" : "Last seen"} ${when(agent.seen_at)}`
                   : "Not connected yet"}
+              </Sub>
+            )}
+            {agent.ortam_host && agent.created_by === me?.id && (
+              <Link
+                to="/settings/$section"
+                params={{ section: "machines" }}
+                data-testid="agent-ortam-host"
+                className="text-sm text-muted-foreground underline"
+              >
+                Ortam host setup
+              </Link>
+            )}
+            {computer && isOrtamPin(computer) && (
+              <Sub>
+                From the host, open a shell in this computer with{" "}
+                <code className="break-all" data-testid="agent-ortam-shell">
+                  ortam up {computer} &amp;&amp; ortam exec {computer}
+                </code>
               </Sub>
             )}
             {agent.machine === "derive" && (
@@ -137,7 +163,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
                   : "A Boat sandbox that keeps its files between tasks."}
               </Sub>
             )}
-            {edit && runtime.data && !runtime.data.enabled && (
+            {!ortam && edit && runtime.data && !runtime.data.enabled && (
               <Link
                 to="/settings/$section"
                 params={{ section: "sources" }}
@@ -163,7 +189,17 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
         )}
         <AccountField agent={agent} edit={edit} onSave={set} />
         <ModelField agent={agent} edit={edit} onSave={set} />
-        <RunBudgetField agent={agent} edit={edit} onSave={set} />
+        {ortam ? (
+          <Field label="Run time">
+            10 minutes per model run
+            <Sub>
+              If the runner loses contact, check the task before retrying. Derive won't start it
+              again automatically.
+            </Sub>
+          </Field>
+        ) : (
+          <RunBudgetField agent={agent} edit={edit} onSave={set} />
+        )}
         {agent.provider === "codex" && (
           <Field label="Effort">
             <Segmented
@@ -211,7 +247,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
           />
         </Field>
         <RunsOnField agent={agent} edit={edit} meId={me?.id ?? ""} names={names} onSave={set} />
-        {agent.machine === "owner" && (
+        {agent.machine === "owner" && !agent.ortam_host && (
           <KeyField agent={agent} canReplace={edit && isWorkspaceOwner} />
         )}
       </Group>
@@ -455,7 +491,7 @@ function AccountField({
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value={DEFAULT}>Default</SelectItem>
+            {!agent.ortam_host && <SelectItem value={DEFAULT}>Default</SelectItem>}
             {agent.account_id && !current && (
               <SelectItem value={agent.account_id}>{hidden}</SelectItem>
             )}
@@ -477,7 +513,9 @@ function AccountField({
       {!agent.account_id && (
         <Sub>
           {agent.machine === "owner"
-            ? "Default: the creator’s account, then the workspace’s shared account, then the login on the machine."
+            ? agent.ortam_host || agent.computer
+              ? "Uses the creator’s account, then the workspace’s shared account. Ortam needs a saved account."
+              : "Default: the creator’s account, then the workspace’s shared account, then the login on the machine."
             : "Default: the asker’s account, then the workspace’s shared account."}
         </Sub>
       )}
@@ -998,33 +1036,37 @@ function EnvironmentField({
 
 function KeyField({ agent, canReplace }: { agent: AgentDetail; canReplace: boolean }) {
   const [confirming, setConfirming] = useState(false)
-  const [key, setKey] = useState<string | null>(null)
+  const [command, setCommand] = useState<string | null>(null)
   const rotate = useApiMutation({
     mutationFn: () => api.rotateAgent(agent.id),
     invalidate: [["agents"]],
-    onSuccess: (r) => setKey(r.token),
+    onSuccess: (r) => {
+      const computer = r.computer ?? agent.computer
+      const runner = runnerCommand(agent.id, r.token)
+      setCommand(computer && isOrtamPin(computer) ? `${runner} --ortam ${computer}` : runner)
+    },
   })
   return (
     <Field
       label="Runner key"
       action={
         canReplace &&
-        !key && (
+        !command && (
           <Verb testId="agent-key-replace" onClick={() => setConfirming(true)}>
             Replace
           </Verb>
         )
       }
     >
-      {key ? (
+      {command ? (
         <SecretReveal
           title="The new key, in its runner command. Shown once."
-          secret={runnerCommand(agent.id, key)}
+          secret={command}
           copySuccess="Runner command copied"
           copyTestId="agent-key-copy"
           doneTestId="agent-key-done"
           secretTestId="agent-key-secret"
-          onDone={() => setKey(null)}
+          onDone={() => setCommand(null)}
         />
       ) : (
         <>

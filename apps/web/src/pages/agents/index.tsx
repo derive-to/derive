@@ -40,7 +40,7 @@ export function AgentsHome() {
   const { tab } = route.useSearch()
   const navigate = route.useNavigate()
   const { me } = useAuth()
-  const agents = useQuery({ ...agentsQuery(), refetchInterval: 30_000 })
+  const agents = useQuery({ ...agentsQuery(), staleTime: 0, refetchInterval: 30_000 })
   useJobEvents()
   const open = useQuery({ ...openJobsQuery(), refetchInterval: 10_000 })
   const recent = useQuery({ ...recentJobsQuery(), refetchInterval: 10_000 })
@@ -163,10 +163,10 @@ export function AgentsHome() {
     const state = machineState(m.seenAt)
     return (
       <Group
-        key={m.owner ?? "nobody"}
-        label={machineName(m.owner, names, me?.id)}
+        key={m.key}
+        label={machineName(m, names, me?.id)}
         aside={state}
-        testId={`agents-group-machine-${m.owner ?? "nobody"}`}
+        testId={`agents-group-machine-${m.key}`}
       >
         {m.agents.map((agent) => agentRow(agent, state === "On"))}
       </Group>
@@ -230,7 +230,7 @@ export function AgentsHome() {
                 <NotSetUpRow
                   key={agent.id}
                   agent={agent}
-                  machine={machineName(agent.created_by, names, me?.id)}
+                  machine={machineName(agent, names, me?.id)}
                 />
               ))}
             </Group>

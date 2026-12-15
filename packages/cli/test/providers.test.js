@@ -102,6 +102,18 @@ describe("codex provider", () => {
     }
   }
 
+  it("does not retry a plan restriction, but retries a dropped stream", () => {
+    const failure = { code: 1, isError: true, timedOut: false }
+    expect(
+      codex.retryable({
+        ...failure,
+        lastText:
+          "This organization cannot be used for Codex usage because it is enrolled in the monthly API Credits benefit.",
+      }),
+    ).toBe(false)
+    expect(codex.retryable({ ...failure, lastText: "stream disconnected" })).toBe(true)
+  })
+
   it("runs `codex exec` with the model and the combined prompt, and parses the reply", async () => {
     const fake = fakeCodex(`
 printf '%s\n' '{"type":"thread.started","thread_id":"thread_42"}'

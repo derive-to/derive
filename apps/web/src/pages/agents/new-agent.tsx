@@ -95,8 +95,10 @@ export function NewAgent() {
   const [daily, setDaily] = useState(false)
   const [coding, setCoding] = useState(false)
   const [time, setTime] = useState("09:00")
-  const [machine, setMachine] = useState<Agent["machine"]>("owner")
-  const cloud = machine === "derive"
+  const [target, setTarget] = useState<Agent["machine"] | "ortam">("owner")
+  const cloud = target === "derive"
+  const ortam = target === "ortam"
+  const requiresAccount = cloud || ortam
   const [account, setAccount] = useState("")
   const [runner, setRunner] = useState<string | null>(null)
   const [connectingPlan, setConnectingPlan] = useState(false)
@@ -119,21 +121,29 @@ export function NewAgent() {
     skillChats.data?.some((job) => ["queued", "running", "needs_you"].includes(job.status)) ?? false
   const firstTaskKey = useRef(crypto.randomUUID())
   const readyAccounts = (accounts.data ?? []).filter(accountUsable)
-  const selected = account || readyAccounts[0]?.id || (cloud ? "" : "codex")
+  const selected = account || readyAccounts[0]?.id || (requiresAccount ? "" : "codex")
   const chosen = readyAccounts.find((a) => a.id === selected)
   const provider = (chosen?.provider ?? selected) === "codex" ? "codex" : "claude-code"
   const duplicate =
     !created.current && agents.data?.some((a) => a.name.toLowerCase() === name.trim().toLowerCase())
   const ready =
-    (!cloud || (runtime.data?.enabled && !!chosen)) &&
+    (!cloud || runtime.data?.enabled) &&
     !agents.isPending &&
     !accounts.isPending &&
-    (!!chosen || selected === "codex" || selected === "claude") &&
+    (!!chosen || (!requiresAccount && (selected === "codex" || selected === "claude"))) &&
     name.trim() &&
     brief.trim() &&
     !duplicate &&
     !writing &&
     !connectingPlan
+
+  function chooseTarget(next: typeof target) {
+    setTarget(next)
+    if (!chosen) {
+      setAccount("")
+      setModel("")
+    }
+  }
 
   const saveSkill = async () => {
     if (!skill.current) {
@@ -165,7 +175,7 @@ export function NewAgent() {
   })
   const create = useApiMutation({
     mutationFn: async () => {
-      if (cloud && !chosen) throw new Error("Connect a model account first")
+      if (requiresAccount && !chosen) throw new Error("Connect a model account first")
       const [hour, minute] = time.split(":").map(Number)
       const schedule = daily
         ? {
@@ -180,7 +190,8 @@ export function NewAgent() {
           name: name.trim(),
           description: brief.trim().slice(0, 280),
           instructions_short_id: page.short_id,
-          machine,
+          machine: cloud ? "derive" : "owner",
+          ...(ortam ? { ortam_host: true } : {}),
           provider,
           account_id: chosen?.id ?? null,
           model: model.trim() || null,
@@ -193,7 +204,8 @@ export function NewAgent() {
         try {
           const { token, runner_command, ...agent } = await api.createAgent(input)
           created.current = agent
-          if (runner_command) setRunner(runnerCommand(agent.id, token))
+          if (!ortam && !agent.ortam_host && runner_command && token)
+            setRunner(runnerCommand(agent.id, token))
         } catch (error) {
           // Recover a lost response only for this form's unique skill page.
           const found = (await api.listAgents()).agents.find(
@@ -203,6 +215,8 @@ export function NewAgent() {
           created.current = found
         }
       }
+      if (ortam && !created.current.ortam_host)
+        throw new Error("This server did not register the agent for an Ortam host.")
       // Creation can persist before its schedule response fails. Read before repair,
       // including on retry, so a lost trigger response cannot add another schedule.
       if (schedule) {
@@ -226,7 +240,7 @@ export function NewAgent() {
     },
     invalidate: [["agents"], ["jobs"]],
     onSuccess: (id) => {
-      if (created.current?.machine !== "owner") openAgent(id)
+      if (created.current?.machine !== "owner" || created.current.ortam_host) openAgent(id)
     },
   })
   function openAgent(id: string) {
@@ -254,7 +268,7 @@ export function NewAgent() {
             />
           ) : (
             <>
-              {agent.machine === "owner" && (
+              {agent.machine === "owner" && !agent.ortam_host && !ortam && (
                 <p>
                   Agent created. A workspace owner can replace the missing runner key in agent
                   settings.
@@ -364,26 +378,34 @@ export function NewAgent() {
             <span>Machine</span>
             <Segmented
               testId="new-agent-machine"
-              value={machine}
+              value={cloud ? "derive" : "owner"}
               disabled={create.isPending}
-              onChange={(v) => {
-                setMachine(v === "derive" ? "derive" : "owner")
-                if (!chosen) {
-                  setAccount("")
-                  setModel("")
-                }
-              }}
+              onChange={(v) => chooseTarget(v === "derive" ? "derive" : "owner")}
               options={[
                 { value: "owner", label: "Your machine" },
                 { value: "derive", label: "boat.dev", disabled: !runtime.data?.enabled },
               ]}
             />
             {!cloud && (
-              <p className="text-muted-foreground">
-                After creation, run the command on your machine. Tasks wait until the runner starts.
-              </p>
+              <>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    data-testid="new-agent-ortam"
+                    checked={ortam}
+                    disabled={create.isPending}
+                    onChange={(e) => chooseTarget(e.target.checked ? "ortam" : "owner")}
+                  />
+                  Run in an Ortam computer
+                </label>
+                <p className="text-muted-foreground">
+                  {ortam
+                    ? "Choose a saved model account. One host runs your agents, each on its own computer. You, workspace owners and people you invite can ask it to work."
+                    : "After creation, run the command on your machine. Tasks wait until the runner starts."}
+                </p>
+              </>
             )}
-            {runtime.data && !runtime.data.enabled && (
+            {!ortam && runtime.data && !runtime.data.enabled && (
               <p className="text-sm text-muted-foreground">
                 To run in the cloud,{" "}
                 <Link
@@ -410,13 +432,15 @@ export function NewAgent() {
                 disabled={create.isPending || accounts.isPending}
                 className="h-9 rounded-md border border-input bg-background px-3 text-sm"
               >
-                {cloud && !readyAccounts.length && <option value="">Connect an account</option>}
+                {requiresAccount && !readyAccounts.length && (
+                  <option value="">Connect an account</option>
+                )}
                 {readyAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
                     {accountLabel(a)}
                   </option>
                 ))}
-                {!cloud && (
+                {!requiresAccount && (
                   <>
                     <option value="codex">Codex · Default</option>
                     <option value="claude">Claude · Default</option>
@@ -441,7 +465,7 @@ export function NewAgent() {
           <div className="flex flex-col items-start gap-2 text-sm text-muted-foreground">
             {chosen && accountStatus(chosen)}
             {!chosen &&
-              !cloud &&
+              !requiresAccount &&
               "Uses your account, then a shared one, then the login on your machine."}
             <Button
               type="button"

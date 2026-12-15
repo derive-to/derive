@@ -1,13 +1,15 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import type { Agent } from "@/api"
+import { type Agent, API_BASE } from "@/api"
 import { LoadError } from "@/components/shared/load-error"
-import { agentsQuery } from "@/lib/queries"
+import { useAuth } from "@/ctx"
+import { agentsQuery, workspaceQuery } from "@/lib/queries"
 import {
-  machineOf,
-  ownerMachineName,
+  machineName,
+  ownerMachines,
   rosterOf,
   runnerCommand,
+  runnerRecent,
   unavailableMachine,
   when,
 } from "@/pages/agents/format"
@@ -16,11 +18,8 @@ import { AgentRowsSkeleton } from "@/pages/agents/skeleton"
 import { useMemberNames } from "@/pages/agents/use-member-names"
 import { SettingsSection } from "./settings-section"
 
-// Settings › Machines: where the workspace's agents run. One row per person whose own
-// machine runs agents, then Derive when any agent runs there. Derived from the agents
-// themselves; a machine is not a thing you create here.
 export function MachinesSection() {
-  const agents = useQuery(agentsQuery())
+  const agents = useQuery({ ...agentsQuery(), staleTime: 0 })
   const names = useMemberNames()
   return (
     <SettingsSection title="Machines">
@@ -40,45 +39,32 @@ export function MachinesSection() {
 }
 
 function Machines({ agents, names }: { agents: Agent[]; names: Map<string, string> }) {
-  const byOwner = new Map<string, Agent[]>()
-  for (const a of agents)
-    if (a.machine === "owner") {
-      const key = a.created_by ?? ""
-      byOwner.set(key, [...(byOwner.get(key) ?? []), a])
-    }
+  const { me } = useAuth()
+  const machines = ownerMachines(agents)
+  const host = machines.some((m) => m.ortam_host && m.created_by === me?.id)
+  const runners = machines.filter((m) => !m.ortam_host)
   const onDerive = agents.filter((a) => a.machine === "derive")
   return (
     <div className="flex flex-col gap-4">
-      {byOwner.size + onDerive.length > 0 && (
+      {machines.length + onDerive.length > 0 && (
         <Group testId="machines">
-          {[...byOwner].map(([owner, list]) => {
-            // The machine's freshest check-in across the agents it runs.
-            const seen = list.reduce<Agent | null>(
-              (best, a) => (a.seen_at && (!best?.seen_at || a.seen_at > best.seen_at) ? a : best),
-              null,
-            )
-            return (
-              <div key={owner} data-testid={`machine-${owner || "unknown"}`} className={rowClass()}>
-                <RowLine
-                  icon="machine"
-                  title={ownerMachineName(owner || null, names)}
-                  detail={<AgentLinks agents={list} />}
+          {machines.map((machine) => (
+            <div key={machine.key} data-testid={`machine-${machine.key}`} className={rowClass()}>
+              <RowLine
+                icon="machine"
+                title={machineName(machine, names, me?.id)}
+                detail={<AgentLinks agents={machine.agents} />}
+              />
+              <Meta>
+                <Machine
+                  mark={{
+                    on: runnerRecent(machine.seenAt),
+                    label: machine.seenAt ? `Last seen ${when(machine.seenAt)}` : "Never connected",
+                  }}
                 />
-                <Meta>
-                  {seen?.seen_at ? (
-                    <Machine
-                      mark={{
-                        on: machineOf(seen, names).on,
-                        label: `Last seen ${when(seen.seen_at)}`,
-                      }}
-                    />
-                  ) : (
-                    <Machine mark={{ on: false, label: "Never connected" }} />
-                  )}
-                </Meta>
-              </div>
-            )
-          })}
+              </Meta>
+            </div>
+          ))}
           {onDerive.length > 0 && (
             <div data-testid="machine-derive" className={rowClass()}>
               <RowLine icon="cloud" title="Cloud" detail={<AgentLinks agents={onDerive} />} />
@@ -89,15 +75,56 @@ function Machines({ agents, names }: { agents: Agent[]; names: Map<string, strin
           )}
         </Group>
       )}
-      <p className="text-sm text-muted-foreground">
-        To run an agent on your own machine, start a runner there. Its key is shown once, when the
-        agent is created or the key is replaced on its Settings tab.
+      {host && me && <OrtamSetup account={me.id} />}
+      {(runners.length > 0 || !machines.length) && (
+        <>
+          <p className="text-sm text-muted-foreground">
+            To run an agent with its own runner key, use the command shown when you create the agent
+            or replace its key on the Settings tab.
+            {runners.some((m) => m.computer) &&
+              " To reconnect a pinned runner, use the command with its computer ID."}
+          </p>
+          <pre
+            data-testid="machines-runner-command"
+            className="rounded-lg bg-secondary px-3.5 py-3 font-mono text-sm break-all whitespace-pre-wrap text-foreground"
+          >
+            {runnerCommand("<agent id>", "<agent key>")}
+          </pre>
+        </>
+      )}
+    </div>
+  )
+}
+
+function OrtamSetup({ account }: { account: string }) {
+  const workspace = useQuery(workspaceQuery())
+  if (workspace.isError)
+    return (
+      <LoadError
+        title="Couldn’t load Ortam setup."
+        testId="machines-ortam-retry"
+        onRetry={() => void workspace.refetch()}
+      />
+    )
+  if (!workspace.data) return null
+  const { id } = workspace.data
+  const server = new URL(API_BASE || window.location.origin, window.location.origin).origin
+  const quote = (id: string) =>
+    /^[a-zA-Z0-9_-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}'`
+  return (
+    <div className="flex flex-col gap-2 text-sm">
+      <h3 className="font-medium">Your Ortam host</h3>
+      <p className="text-muted-foreground">
+        Run these commands on a trusted host for this workspace. Sign in as yourself and prepare
+        tools once. Keep the last command running for all your Ortam agents.
       </p>
       <pre
-        data-testid="machines-runner-command"
-        className="rounded-lg bg-secondary px-3.5 py-3 font-mono text-sm break-all whitespace-pre-wrap text-foreground"
+        data-testid="machines-ortam-command"
+        className="rounded-lg bg-secondary px-3.5 py-3 font-mono break-all whitespace-pre-wrap text-foreground"
       >
-        {runnerCommand("<agent id>", "<agent key>")}
+        {`derive login --server ${server}
+derive runner prepare --ortam tools
+derive runner host --workspace ${quote(id)} --ortam-from tools --account ${quote(account)} --server ${server}`}
       </pre>
     </div>
   )

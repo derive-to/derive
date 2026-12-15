@@ -538,7 +538,7 @@ export const waitingFor = (
 export const pullJobs = async (
   deps: JobDeps,
   agent: AgentRecord,
-  opts: { limit?: number; now?: Date } = {},
+  opts: { limit?: number; now?: Date; computer?: string } = {},
 ): Promise<JobRecord[]> => {
   const { meta } = deps
   const now = opts.now ?? new Date()
@@ -575,6 +575,7 @@ export const pullJobs = async (
     leaseUntilFor(agent.max_run_ms, now.getTime()),
     stamp,
     held,
+    opts.computer,
   )
   for (const j of claimed) wakeClaimed(deps, j)
   return claimed
@@ -772,6 +773,8 @@ export const reportJob = async (
       fence,
     )
     if (!renewed) return { error: "this claim has been superseded", status: 409 }
+    if (agent.ortam_host && (!agent.seen_at || Date.now() - Date.parse(agent.seen_at) > 60_000))
+      await meta.touchAgentSeen(agent.id, now).catch(() => {})
     wake(deps, job.asked_by, "job.progress", renewed)
     return { job: renewed }
   }
@@ -821,7 +824,12 @@ export const reportJob = async (
   }
 
   let next: JobRecord | null
-  if (r.status === "failed" && r.retryable && job.attempt + 1 < JOB_MAX_ATTEMPTS) {
+  if (
+    r.status === "failed" &&
+    r.retryable &&
+    !agent.computer &&
+    job.attempt + 1 < JOB_MAX_ATTEMPTS
+  ) {
     next = await meta.updateJob(
       job.id,
       {

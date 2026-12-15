@@ -974,12 +974,35 @@ if (
 
 if (cmd === "runner") {
   const sub = positional.shift()
+  if ("ortam" in flags || "ortam-from" in flags || sub === "prepare" || sub === "host") {
+    try {
+      const { host, prepare, runOnOrtam } = await import("../src/ortam.js")
+      if (sub === "host") await host(flags)
+      if (sub === "prepare" && !("ortam-from" in flags)) {
+        await prepare(flags.ortam)
+        process.exit(0)
+      }
+      if (
+        !["serve", "once"].includes(sub) ||
+        "ortam" in flags === "ortam-from" in flags ||
+        !(flags.ortam || flags["ortam-from"])
+      )
+        throw new Error("Use runner serve or once with --ortam NAME@ID or --ortam-from NAME.")
+      const { loadJobRunnerConfig } = await import("../src/job-runner.js")
+      process.exit(await runOnOrtam(loadJobRunnerConfig(process.env, flags), flags, sub === "once"))
+    } catch (e) {
+      console.error(`error: ${e.message}`)
+      process.exit(1)
+    }
+  }
   const oneJob =
     sub === "run" &&
     (positional[0] ?? flags.token ?? process.env.DERIVE_TOKEN ?? "").startsWith("dkjob_")
   if (!(oneJob || sub === "serve" || sub === "once")) {
     console.error(`usage:
-  derive runner serve --agent <id> [--server url] (key in DERIVE_TOKEN or --token-file f) [--cwd dir] [--model m] [--mock]
+  derive runner host --workspace <name> --ortam-from <computer>   serve your Ortam agents
+  derive runner prepare --ortam <name>   prepare a clean computer for copying
+  derive runner serve --agent <id> [--ortam-from <name> | --ortam <name@id>] [--server url] (key in DERIVE_TOKEN or --token-file f) [--cwd dir] [--model m] [--mock]
                       [--no-local-login]  (require the agent's stored model account)
                       work an agent's jobs on this machine (the command an agent's page shows)
   derive runner once  --agent <id> [same flags]   work what is queued once and exit (cron, Actions)
@@ -992,7 +1015,7 @@ if (cmd === "runner") {
     const { loadOneJobConfig, runOneJob } = await import("../src/job-runner.js")
     try {
       const out = await runOneJob(loadOneJobConfig(process.env, flags))
-      process.exit(out === "failed" ? 1 : 0)
+      process.exit(out === "lost" ? 2 : out === "failed" ? 1 : 0)
     } catch (e) {
       console.error(`error: ${e.message}`)
       process.exit(1)
@@ -1004,7 +1027,7 @@ if (cmd === "runner") {
     if (sub === "once") {
       const counts = await jobDrainPass(jcfg)
       console.log(`[runner] ${counts.served} done, ${counts.failed} failed`)
-      process.exit(0)
+      process.exit(counts.failed ? 1 : 0)
     }
     await serveJobs(jcfg)
   } catch (e) {

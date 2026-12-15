@@ -253,12 +253,11 @@ export const codex = {
     )
   },
 
-  /** Without a structured api status, a nonzero exit that produced no output is
-   *  treated as an engine error worth one retry; a spawn failure (code -1) and a
-   *  timeout are not. Mirrors the claude-code policy on the signals Codex gives. */
   retryable(r) {
     if (r.timedOut || r.code === 0 || r.code === -1 || r.code === 2) return false
-    return true
+    return !/organization cannot be used for codex|invalid_api_key|insufficient_quota/i.test(
+      r.lastText ?? "",
+    )
   },
 
   /** Map an owner's credential to Codex's automation-only env. A key rides CODEX_API_KEY. A

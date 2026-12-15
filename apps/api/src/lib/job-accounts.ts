@@ -67,6 +67,9 @@ export const creatorLeft = async (meta: MetaStore, agent: AgentRecord): Promise<
 export const lenderOf = (agent: Pick<AgentRecord, "spend_policy" | "created_by">): string | null =>
   agent.spend_policy === "creator" ? agent.created_by : null
 
+const assignedToHost = (agent: AgentRecord, account: AccountRecord | undefined) =>
+  !!account && (account.user_id === agent.created_by || account.user_id === WORKSPACE_ACCOUNT_OWNER)
+
 /** WHO A JOB BILLS, picked the way resolveJobCredential picks its account: the owner of the
  *  account assigned to the agent; else the creator of an agent that lends; else the asker,
  *  where the asker's key would be the one used (a Derive machine, or the asker's own agent);
@@ -81,7 +84,7 @@ export const jobPayer = async (
 ): Promise<string | null> => {
   if (agent.account_id) {
     const acct = await meta.getAccount(agent.account_id).catch(() => null)
-    if (acct && acct.org_id === agent.org_id)
+    if (acct && acct.org_id === agent.org_id && (!agent.ortam_host || assignedToHost(agent, acct)))
       return acct.user_id === WORKSPACE_ACCOUNT_OWNER ? null : acct.user_id
   }
   const lender = lenderOf(agent)
@@ -139,6 +142,8 @@ export const resolveJobCredential = async (
     }
   }
   const selected = accounts.find((a) => a.id === agent.account_id)
+  if (agent.ortam_host && !assignedToHost(agent, selected))
+    return { credential: null, reason: "none" }
   if (selected?.status === "connecting" || selected?.status === "needs_attention")
     return { credential: null, reason: "unreadable" }
   const assigned = await tryAccount(selected, "agent")

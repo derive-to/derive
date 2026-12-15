@@ -4,7 +4,7 @@
 // machine): git asks a credential helper that reads it there, so nothing secret lands in the
 // checkout the machine's disk keeps.
 import { spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, readdirSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -119,7 +119,6 @@ export function prepareRepo(
     const own = join(tasks, task)
     if (!existsSync(own)) {
       mkdirSync(tasks, { recursive: true })
-      retireOldWorktrees(dir, tasks)
       run(["worktree", "add", "--detach", own, start().at], { cwd: dir, env })
     }
     return { dir: own, env }
@@ -131,17 +130,6 @@ export function prepareRepo(
     else run(["checkout", "--force", "--detach", base], { cwd: dir, env })
   }
   return { dir, env }
-}
-
-/** Task worktrees untouched for a week go, as parked cloud machines do. */
-const WORKTREE_TTL_MS = 7 * 24 * 3600_000
-function retireOldWorktrees(dir, tasks) {
-  for (const entry of readdirSync(tasks, { withFileTypes: true })) {
-    const path = join(tasks, entry.name)
-    if (entry.isDirectory() && Date.now() - statSync(path).mtimeMs > WORKTREE_TTL_MS)
-      run(["worktree", "remove", "--force", path], { cwd: dir, quiet: true })
-  }
-  run(["worktree", "prune"], { cwd: dir, quiet: true })
 }
 
 /** Where a turn left the checkout: its branch (null when detached) and commit, for the task's

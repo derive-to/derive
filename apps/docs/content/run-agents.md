@@ -12,7 +12,7 @@ The quickest start is **Agents → New agent** in Derive.
 1. Describe its work. Derive suggests a name you can edit.
 2. Choose **Your machine** to run on your own computer, including a [self-hosted Ortam computer](#run-an-owner-agent-on-ortam). Choose Boat if your workspace has connected it.
 3. Pick a model account or use the login on your machine. Choose when to run.
-4. For **Your machine**, select **Create agent**. Save the runner command now. Derive shows its key once. Start the runner on the computer where you want tasks to run.
+4. Select **Create agent**. For Ortam, follow **Settings → Machines** once per host. For a local runner, save the command and start it on your computer. Derive shows its key once.
 
 Use **Write the skill with AI** to draft the instructions. Edit the skill anytime.
 The skill describes the work. Connections and secrets control its access.
@@ -125,7 +125,7 @@ DERIVE_TOKEN=dk_agt_... npx -y @derive-to/cli runner serve --agent ag_... --serv
 
 The runner polls Derive for the agent's jobs, does each one in `--cwd` (default: the current
 directory) with the agent's instructions and model, and reports the result. It keeps a
-long job's claim alive while it works, so a job is never answered twice.
+long job's claim alive while it works. If it loses the claim, Derive rejects its answer. Check for changes the job already made before you retry.
 
 | Command | What it does |
 |---|---|
@@ -193,42 +193,35 @@ by the creator.
 
 ### Run an owner agent on Ortam
 
-Give one agent its own persistent computer. Use this setup with the self-hosted
-[Ortam CLI](https://ortam.dev/). Derive treats it like any other owner runner.
+Give two agents the same task and let them try different approaches. Each gets a Linux computer with its own files. Open either computer to see the work or take over.
 
-Choose **Your machine** (`owner`) in Derive and connect a model account.
-Save just the agent key in a private file outside the repository. From a
-[Derive checkout](https://github.com/derive-to/derive), with your Ortam CLI configured,
-use a new computer name:
+In **New agent**, select **Your machine**, check **Run in an Ortam computer** and choose a saved model account. By default, you, workspace owners and people you invite can ask the agent to work. Tasks wait while your host is offline.
+
+On a trusted host with [Ortam](https://ortam.dev/) 0.19.0 and Derive CLI 0.8.14, copy your commands from **Settings → Machines**. Both versions are release candidates. For example, with one account on derive.to and a workspace named Lab, run
 
 ```bash
-ortam up analyst --internet --memory 4096
-./deploy/ortam-runner.sh analyst < ~/.config/derive/analyst.key
+derive login
+derive runner prepare --ortam tools
+derive runner host --workspace Lab --ortam-from tools
 ```
 
-For a self-hosted Derive server, set `DERIVE_SERVER` to its HTTPS origin before running
-the installer. The installer checks which agent owns the key, installs Git, Node, Derive,
-Claude Code and Codex, then starts a user service. It can pick up queued work immediately.
+Sign in as the agent creator. Prepare a fresh computer once. This installs Git, Node, Derive, Claude Code and Codex, then stops the computer. Keep it free of logins and personal files. Every copy inherits internet access and 4 GiB of RAM.
 
-Start a task without a repository. Ask the agent to write `hello.txt` in its working
-directory. When the task finishes, read the file and check the service:
+Keep the last command running. It creates a stopped copy for each of your Ortam agents in this workspace. The first task starts it. Each later task wakes the same computer if needed. No agent keys to copy. To reconnect, run just the last command again.
+
+Ask one agent to write `hello.txt` without selecting a repository. In its **Settings**, copy the computer's full `NAME@ID`. From the host, run
 
 ```bash
-ortam exec analyst -- cat work/hello.txt
-ortam exec analyst -- journalctl --user -u derive-runner -n 20 --no-pager
+ortam up NAME@ID
+ortam read NAME@ID work/hello.txt
+ortam exec NAME@ID
 ```
 
-The runner starts at boot. Rerunning the installer with the same key keeps the service running.
+Closing your shell leaves the computer running. To release memory, pause the agent, wait for work to finish, run `ortam suspend NAME@ID`, then resume the agent in Derive. Nothing suspends it automatically.
 
-Pause the agent and wait for active jobs to finish before you stop or suspend the computer
-or rotate the key. If progress reports stop, Derive can retry a running job or mark it lost.
+**Interruptions.** If the host loses contact after copying, restart it. It keeps the copy ID until Derive confirms it. If even the copy ID was lost, the host refuses to guess from a name. Inspect the copy, verify its origin and follow the host's recovery message only if you're sure it's the right one. If a task has no confirmed result, check the task and files before retrying. An external action may have succeeded.
 
-- **Stop or suspend.** Queued jobs wait. Run `ortam up analyst`, then resume the agent in Derive.
-- **Rotate the key.** Rotate it in Derive, rerun the installer with the new key, then resume the agent.
-
-Use a dedicated computer for trusted work. Jobs run as the user who owns the key file.
-A fork or save also copies that key. Keep the computer private and rotate the key before
-retiring it. Interactive `derive code` sessions still require a Derive machine.
+Use this for trusted work. Anyone you invite can direct the agent. Files, tools and background processes can outlive a task. Deleting the agent doesn't delete its computer. A replacement with the same name won't reconnect. Existing agents with individual keys still use `runner serve`. Interactive `derive code` sessions require a Derive machine.
 
 ### Keep a runner running
 

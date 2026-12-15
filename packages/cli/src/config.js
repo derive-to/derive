@@ -60,7 +60,7 @@ export function resolveServer(opts = {}, config = null) {
 // Demos") carries the WHY, not just the WHAT, when a human or an agent is
 // deciding where to publish. Preserved across `setWorkspaces` re-syncs.
 
-const configDir = () => process.env.DERIVE_CONFIG_DIR ?? join(homedir(), ".config", "derive")
+export const configDir = () => process.env.DERIVE_CONFIG_DIR ?? join(homedir(), ".config", "derive")
 const credsPath = () => join(configDir(), "credentials.json")
 
 /** Normalize a server URL to its origin so one entry covers every path under it. */
@@ -424,7 +424,7 @@ export function resolveWorkspaceRef(server, ref) {
  *  valid, else refreshed silently via the stored refresh token (rotating it).
  *  null if the account (or its grant) doesn't exist. This is what makes
  *  publishing zero-click after a one-time `derive login`, indefinitely. */
-export async function freshToken(server, accountId) {
+export async function freshToken(server, accountId, { requireFresh = false } = {}) {
   if (!accountId) return null
   const account = entryFor(server).accounts[accountId]
   if (!account?.auth) return null
@@ -441,6 +441,8 @@ export async function freshToken(server, accountId) {
         client_id: auth.client_id,
       }),
     })
+    if (requireFresh && (res.status >= 500 || res.status === 429))
+      throw new Error(`Login refresh failed (${res.status})`)
     const j = await res.json().catch(() => ({}))
     if (!res.ok || !j.access_token) return auth.token ?? null
     saveAccount(server, accountId, {
@@ -452,7 +454,8 @@ export async function freshToken(server, accountId) {
       },
     })
     return j.access_token
-  } catch {
+  } catch (error) {
+    if (requireFresh) throw error
     return auth.token ?? null
   }
 }

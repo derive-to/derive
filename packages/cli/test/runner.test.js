@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs"
 import { createServer } from "node:http"
@@ -177,6 +178,15 @@ ${body}
   // first cut of this retry inert for the failure it was written for.
   const apiError = (status, msg) =>
     `echo '{"type":"result","subtype":"success","is_error":true,"api_error_status":${status},"result":"${msg}","session_id":"sess-abc"}'\nexit 1`
+
+  it("does not repeat a single-job prompt when the provider lost the session", async () => {
+    const fake = fakeClaude(
+      apiError(529, "API Error: 529 Overloaded").replace(',"session_id":"sess-abc"', ""),
+    )
+    const out = await runAgent(claudeCode, { ...opts(fake.bin), requireSessionForRetry: true })
+    expect(out.ok).toBe(false)
+    expect(fake.attempts()).toBe(1)
+  })
 
   it("resumes the session after a transient API error instead of losing the run", async () => {
     // The field failure: `API Error: 529 Overloaded` five minutes into a review.
@@ -418,6 +428,248 @@ describe("the runner command", () => {
     }
   })
 
+  it("one signed-in host provisions two computers without starting idle guests", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "derive-host-"))
+    const trace = join(dir, "calls")
+    const env = { HOME: dir, PATH: `${dir}:${process.env.PATH}`, TRACE: trace }
+    writeFileSync(
+      join(dir, "ortam"),
+      `#!/bin/sh
+set -eu
+echo "$1 $2" >> "$TRACE"
+case "$1" in
+inspect) case "$2" in
+  derive-ag_c@*) exit 1 ;;
+  derive-ag_?@*) exit 0 ;;
+  tools) ;; *) exit 2 ;;
+ esac
+ echo '{"name":"tools","state":"stopped","id":"${"b".repeat(32)}"}' ;;
+save) test "$4" = --json; printf '{"name":"%s","id":"%s"}\\n' "$3" "${"a".repeat(32)}" ;;
+up) echo '{"name":"derive-ag_b","id":"${"a".repeat(32)}"}' ;;
+exec) read -r grant; test "$grant" = dkjob_fixture; echo work >> "$TRACE" ;;
+*) exit 7 ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+    const agents = [
+      { id: "ag_a", computer: null },
+      { id: "ag_b", computer: null },
+      { id: "ag_c", computer: `derive-ag_c@${"c".repeat(32)}` },
+    ]
+    const job = { id: "job_x", agent_id: "ag_b", started_at: "2026-01-02T03:04:05.000Z" }
+    const requests = []
+    let scans = 0,
+      refreshes = 0,
+      reports = 0
+    const server = createServer(async (req, res) => {
+      let raw = ""
+      for await (const chunk of req) raw += chunk
+      res.setHeader("content-type", "application/json")
+      if (req.url === "/api/auth/oauth2/token") {
+        if (++refreshes === 1) return res.writeHead(503).end()
+        return res.end(JSON.stringify({ access_token: "fixture", expires_in: 3600 }))
+      }
+      if (req.url.endsWith("/report") && req.headers.authorization === "Bearer dkjob_fixture") {
+        reports++
+        return res.end("{}")
+      }
+      if (
+        req.headers.authorization !== "Bearer fixture" ||
+        req.headers["x-derive-workspace"] !== "ws"
+      )
+        return res.writeHead(401).end()
+      if (req.url === "/v1/ortam/agents") {
+        if (++scans === 1) return res.writeHead(503).end()
+        if (scans === 3 || scans > 5) return res.writeHead(403).end()
+        return res.end(JSON.stringify({ agents }))
+      }
+      const agent = agents.find((a) => req.url === `/v1/agents/${a.id}/pull`)
+      if (agent) {
+        const { computer } = JSON.parse(raw)
+        if (scans === 2) return res.writeHead(503).end()
+        requests.push(computer)
+        agent.computer = computer
+        const work = agent.id === "ag_b" && scans === 5
+        return res.end(
+          JSON.stringify({ jobs: work ? [{ ...job, job_token: "dkjob_fixture" }] : [] }),
+        )
+      }
+      if (req.url === "/v1/jobs/job_x")
+        return res.end(JSON.stringify({ ...job, status: "succeeded" }))
+      res.writeHead(404).end()
+    })
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve))
+    try {
+      const url = `http://127.0.0.1:${server.address().port}`
+      const config = new URL("../src/config.js", import.meta.url).href
+
+      const r = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `import { saveAccount, setWorkspaces } from "${config}"
+          saveAccount("${url}","me",{grant:{token:"expired",client_id:"cli",refresh_token:"fixture",expires_in:1}})
+          setWorkspaces("${url}","me",{ws:{name:"Lab"}})`,
+        ],
+        { env },
+      )
+      expect(r.status).toBe(0)
+      const args = [
+        bin,
+        "runner",
+        "host",
+        "--workspace",
+        "Lab",
+        "--ortam-from",
+        "tools",
+        "--server",
+        url,
+        "--poll",
+        "500",
+      ]
+      for (const [extra, mock] of [
+        [["--mock"], "0"],
+        [[], "1"],
+      ]) {
+        const result = spawnSync(process.execPath, [...args, ...extra], {
+          env: { ...env, RUNNER_MOCK: mock },
+          encoding: "utf8",
+          timeout: 2000,
+        })
+        expect(result.stderr).toContain("real jobs")
+      }
+      const runHost = () =>
+        new Promise((resolve) => {
+          spawn(process.execPath, args, { env, timeout: 6000 }).on("close", resolve)
+        })
+      expect(await runHost()).toBe(1)
+      expect(refreshes).toBe(2)
+      expect(scans).toBe(3)
+      expect(await runHost()).toBe(1)
+      expect(scans).toBe(6)
+      expect(requests).toHaveLength(4)
+      expect(requests.some((p) => p.startsWith("derive-ag_c@"))).toBe(false)
+      expect(reports).toBe(1)
+      for (const { id } of agents.slice(0, 2))
+        expect(requests.filter((p) => p === `derive-${id}@${"a".repeat(32)}`)).toHaveLength(2)
+      const calls = readFileSync(trace, "utf8")
+      expect(calls.match(/save tools@b{32}/g)).toHaveLength(2)
+      expect(calls.match(/up derive/g)).toHaveLength(1)
+      expect(calls).toContain("up derive-ag_b@")
+      expect(calls).toContain("work")
+    } finally {
+      server.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it("binds once, wakes the same computer, and requires a confirmed job outcome", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "derive-ortam-"))
+    const ref = `derive-ag_1@${"1".repeat(32)}`
+    const trace = join(dir, "trace")
+    const fake = join(dir, "ortam")
+    writeFileSync(
+      fake,
+      `#!/bin/sh
+set -eu
+test -z "\${DERIVE_TOKEN-}"
+echo "$1 $2" >> "$TRACE"
+case "$1" in
+fork) if test "$MODE" = partial; then echo '{"name":"derive-ag_1","id":"${"1".repeat(32)}","error":"unconfirmed"}'; exit 1; fi
+echo '{"name":"derive-ag_1","id":"${"1".repeat(32)}"}' ;;
+up) test "$2" = "$REF"; echo '{"name":"derive-ag_1","id":"${"1".repeat(32)}"}' ;;
+exec) test "$2" = "$REF"; read -r grant; test "$grant" = dkjob_fixture; if test "$MODE" = busy; then exit 75; fi; echo dispatched >> "$TRACE" ;;
+*) exit 7 ;;
+esac
+`,
+      { mode: 0o755 },
+    )
+    let computer = null
+    let done = true
+    let failure
+    const pulls = []
+    const server = createServer(async (req, res) => {
+      let raw = ""
+      for await (const part of req) raw += part
+      const body = raw ? JSON.parse(raw) : null
+      const job = { id: "job_x", agent_id: "ag_1", started_at: "2026-01-02T03:04:05.000Z" }
+      res.setHeader("content-type", "application/json")
+      if (req.url.startsWith("/v1/agent/inbox"))
+        return res.end(JSON.stringify({ agent: { id: "ag_1", machine: "owner", computer } }))
+      if (req.url.endsWith("/pull")) {
+        pulls.push(body)
+        computer = body.computer
+        return res.end(
+          JSON.stringify({ jobs: computer ? [{ ...job, job_token: "dkjob_fixture" }] : [] }),
+        )
+      }
+      if (req.url.endsWith("/report")) {
+        if (body.status === "failed") failure = body
+        return res.end(JSON.stringify({ job: { ...job, status: failure ? "failed" : "running" } }))
+      }
+      if (req.url === "/v1/jobs/job_x")
+        return res.end(
+          JSON.stringify({ ...job, status: failure ? "failed" : done ? "succeeded" : "running" }),
+        )
+      res.writeHead(404).end()
+    })
+    await new Promise((r) => server.listen(0, "127.0.0.1", r))
+    let errors = ""
+    const once = (mode = "") =>
+      new Promise((resolve) => {
+        const proc = spawn(
+          process.execPath,
+          [
+            bin,
+            "runner",
+            "once",
+            "--agent",
+            "ag_1",
+            "--ortam-from",
+            "tools",
+            "--server",
+            `http://127.0.0.1:${server.address().port}`,
+          ],
+          {
+            env: {
+              PATH: `${dir}:${process.env.PATH}`,
+              HOME: dir,
+              TRACE: trace,
+              MODE: mode,
+              REF: ref,
+              DERIVE_TOKEN: "controller-only",
+            },
+          },
+        )
+        proc.stderr.on("data", (chunk) => {
+          errors += chunk
+        })
+        proc.on("close", resolve)
+      })
+    try {
+      expect(await once()).toBe(0)
+      expect(pulls).toEqual([{ computer: ref, limit: 1 }])
+      done = false
+      expect(await once()).toBe(2)
+      const calls = readFileSync(trace, "utf8")
+      expect(calls.match(/fork tools/g)).toHaveLength(1)
+      expect(calls.match(/dispatched/g)).toHaveLength(2)
+      expect(calls).toContain(`up ${ref}`)
+      expect(await once("busy")).toBe(1)
+      expect(failure).toMatchObject({ retryable: false, body_md: expect.stringMatching(/busy/) })
+      computer = null
+      errors = ""
+      expect(await once("partial")).toBe(1)
+      expect(errors).toContain(`ortam inspect ${ref} --live`)
+      expect(computer).toBeNull()
+    } finally {
+      server.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   it("--no-local-login is a switch: last on the line, or before another flag", async () => {
     // A server with one job and no stored model account: an opted-out runner must fail the
     // job plainly instead of spending this machine's own model login.
@@ -459,7 +711,7 @@ describe("the runner command", () => {
     try {
       for (const extra of [["--no-local-login"], ["--no-local-login", "--cwd", tmpdir()]]) {
         reports.length = 0
-        await once(...extra)
+        expect(await once(...extra)).toBe(1)
         expect(reports.at(-1), extra.join(" ")).toMatchObject({ status: "failed" })
         expect(reports.at(-1).body_md, extra.join(" ")).toMatch(/no claude-code account/)
       }
@@ -672,7 +924,11 @@ describe("cloud sessions", () => {
           },
         ).dir
       const a = checkout("job_a")
+      writeFileSync(join(a, "draft.txt"), "draft")
+      utimesSync(a, 0, 0)
+      writeFileSync(join(a, "draft.txt"), "edited")
       const b = checkout("job_b")
+      expect(readFileSync(join(a, "draft.txt"), "utf8")).toBe("edited")
       // Two tasks at once, two folders: one task's edits never reach the other.
       expect(a).not.toBe(b)
       writeFileSync(join(a, "change.txt"), "task a")

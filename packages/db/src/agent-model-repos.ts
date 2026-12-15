@@ -183,7 +183,16 @@ export function agentModelRepos(
         return first<AgentRecord>(sql`SELECT * FROM agent WHERE id = ${id} AND org_id = ${orgId}`)
       return first<AgentRecord>(sql`
         UPDATE agent SET ${sql.join(set, sql`, `)}
-        WHERE id = ${id} AND org_id = ${orgId} RETURNING *`)
+        WHERE id = ${id} AND org_id = ${orgId}
+          ${patch.machine === "derive" ? sql`AND computer IS NULL AND ortam_host = 0` : sql``}
+        RETURNING *`)
+    },
+    bindAgentComputer(id, orgId, computer) {
+      return first<AgentRecord>(sql`
+        UPDATE agent SET computer = ${computer}
+        WHERE id = ${id} AND org_id = ${orgId} AND machine = 'owner' AND computer IS NULL
+          AND NOT EXISTS (SELECT 1 FROM job WHERE agent_id = ${id} AND status = 'running' AND kind <> 'graph')
+        RETURNING *`)
     },
     async touchAgentSeen(id, at) {
       await execute(sql`UPDATE agent SET seen_at = ${at} WHERE id = ${id} RETURNING id`)
@@ -234,8 +243,12 @@ export function agentModelRepos(
         SELECT * FROM job WHERE ${sql.join(where, sql` AND `)}
         ORDER BY created_at DESC, id DESC LIMIT ${limit}`)
     },
-    claimJobs(agentId, limit, leaseUntil, now, heldPayers) {
-      const n = Math.max(1, Math.min(50, limit))
+    claimJobs(agentId, limit, leaseUntil, now, heldPayers, computer) {
+      const n = computer ? 1 : Math.max(1, Math.min(50, limit))
+      const pin = computer
+        ? sql`computer = ${computer} AND NOT EXISTS (
+            SELECT 1 FROM job WHERE agent_id = ${agentId} AND status = 'running' AND kind <> 'graph')`
+        : sql`computer IS NULL AND ortam_host = 0`
       // The pool is `null` on the row; compare through '' so one NOT IN covers both.
       const held = heldPayers?.length
         ? sql`AND coalesce(payer_id, '') NOT IN (${list(heldPayers.map((p) => p ?? ""))})`
@@ -243,7 +256,9 @@ export function agentModelRepos(
       return rows<JobRecord>(sql`
         UPDATE job SET status = 'running', lease_until = ${leaseUntil}, started_at = ${now},
           updated_at = ${now}
-        WHERE status = 'queued' AND id IN (
+        WHERE status = 'queued' AND EXISTS (
+          SELECT 1 FROM agent WHERE id = ${agentId} AND machine = 'owner' AND paused_at IS NULL AND ${pin})
+        AND id IN (
           SELECT id FROM job WHERE agent_id = ${agentId} AND status = 'queued' AND attended = 0
             AND kind <> 'graph'
             AND (scheduled_for IS NULL OR scheduled_for <= ${now})
@@ -297,19 +312,19 @@ export function agentModelRepos(
     async reclaimStaleJobs(now, maxAttempts, orgIds) {
       if (orgIds?.length === 0) return { requeued: [], lost: [] }
       const scope = orgIds ? sql`AND org_id IN (${list(orgIds)})` : sql``
-      // Attended jobs are served in-process by the request that asked; a lapsed one is not
-      // retried by anybody, so it is lost rather than requeued for a runner that never sees it.
+      const noReplay = sql`(attended = 1 OR (kind <> 'graph' AND EXISTS (
+        SELECT 1 FROM agent a WHERE a.id = job.agent_id AND a.machine = 'owner' AND a.computer IS NOT NULL)))`
       const lost = await rows<JobRecord>(sql`
         UPDATE job SET status = 'lost', finished_at = ${now}, lease_until = NULL,
           dedupe_key = NULL, updated_at = ${now}
         WHERE status = 'running' AND (lease_until IS NULL OR lease_until <= ${now})
-          AND (attempt + 1 >= ${maxAttempts} OR attended = 1) ${scope}
+          AND (attempt + 1 >= ${maxAttempts} OR ${noReplay}) ${scope}
         RETURNING *`)
       const requeued = await rows<JobRecord>(sql`
         UPDATE job SET status = 'queued', attempt = attempt + 1, lease_until = NULL,
           started_at = NULL, updated_at = ${now}
         WHERE status = 'running' AND (lease_until IS NULL OR lease_until <= ${now})
-          AND attempt + 1 < ${maxAttempts} AND attended = 0 ${scope}
+          AND attempt + 1 < ${maxAttempts} AND NOT ${noReplay} ${scope}
         RETURNING *`)
       return { requeued, lost }
     },
@@ -517,12 +532,13 @@ export function agentModelRepos(
           ${userId ? sql`AND user_id IN (${userId}, ${WORKSPACE_ACCOUNT_OWNER})` : sql``}
         ORDER BY created_at, id`)
     },
-    updateAccount(id, orgId, patch, expectSecretEnc, expectOwner) {
+    updateAccount(id, orgId, patch, expectSecretEnc, expectOwner, expectStatus) {
       const set = assignments(patch, ACCOUNT_FIELDS)
       set.push(sql`updated_at = ${iso()}`)
       return first<AccountRecord>(sql`
         UPDATE model_account SET ${sql.join(set, sql`, `)}
         WHERE id = ${id} AND org_id = ${orgId}
+          ${expectStatus === undefined ? sql`` : sql`AND status = ${expectStatus}`}
           ${expectOwner === undefined ? sql`` : sql`AND user_id = ${expectOwner}`}
           ${expectSecretEnc === undefined ? sql`` : expectSecretEnc === null ? sql`AND secret_enc IS NULL` : sql`AND secret_enc = ${expectSecretEnc}`}
         RETURNING *`)

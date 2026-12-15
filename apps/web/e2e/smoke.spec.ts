@@ -898,6 +898,115 @@ test("New agent uses an owner runner and a saved Codex plan without cloud comput
   expect(calls.every((path) => path === "/v1/accounts")).toBeTruthy()
 })
 
+test("Ortam agents share one host setup and never need a runner key", async ({ owner }) => {
+  await owner.goto("/agents/new")
+  await owner.getByTestId("new-agent-example-coding").click()
+  await owner.getByTestId("new-agent-ortam").check()
+  await expect(owner.getByTestId("new-agent-connect-compute")).toHaveCount(0)
+  await expect(owner.getByTestId("new-agent-go")).toBeDisabled()
+  await expect(owner.getByTestId("new-agent-account")).toHaveValue("")
+  await owner.getByTestId("new-agent-connect-plan").click()
+  await owner.getByTestId("account-kind").click()
+  await owner.getByRole("option", { name: "API key" }).click()
+  await owner.getByTestId("account-secret").fill("fixture only")
+  await owner.getByTestId("account-save").click()
+  await expect(owner.getByTestId("new-agent-account")).toHaveValue(/^acct_/)
+  const created = owner.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/v1/agents" && r.request().method() === "POST",
+  )
+  await owner.getByTestId("new-agent-go").click()
+  const agent = await (await created).json()
+  expect(agent).toMatchObject({
+    machine: "owner",
+    account_id: expect.stringMatching(/^acct_/),
+    ortam_host: true,
+    ask_policy: "invited",
+    runner_command: null,
+    computer: null,
+  })
+  await expect(owner).toHaveURL(new RegExp(`/agents/${agent.id}$`))
+  await expect(owner.getByTestId("new-agent-runner-command")).toHaveCount(0)
+  await expect(owner.getByTestId("agent-warning")).toContainText("Ortam host")
+  await owner.getByTestId("agent-start-runner").click()
+  const workspace = await (await owner.request.get("/v1/workspace")).json()
+  const origin = new URL(owner.url()).origin
+  await expect(owner.getByTestId("machines-ortam-command")).toHaveText(
+    `derive login --server ${origin}
+derive runner prepare --ortam tools
+derive runner host --workspace ${workspace.id} --ortam-from tools --account ${agent.created_by} --server ${origin}`,
+  )
+  await expect(owner.getByTestId("machines-runner-command")).toHaveCount(0)
+  await owner.getByTestId(`machine-agent-${agent.id}`).click()
+  await owner.getByTestId("agent-tab-settings").click()
+  await expect(owner.getByTestId("agent-ortam-host")).toBeVisible()
+  await expect(owner.getByTestId("agent-ortam-shell")).toHaveCount(0)
+  await expect(owner.getByTestId("agent-machine")).toHaveCount(0)
+  await expect(owner.getByTestId("agent-machine-connect")).toHaveCount(0)
+  await expect(owner.getByTestId("agent-max-run")).toHaveCount(0)
+  await expect(owner.getByTestId("agent-key-replace")).toHaveCount(0)
+  const computer = `derive-${agent.id}@${"b".repeat(32)}`
+  await owner.route(`**/v1/agents/${agent.id}`, async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...(await response.json()), computer } })
+  })
+  await owner.reload()
+  await expect(owner.getByTestId("agent-ortam-shell")).toHaveText(
+    `ortam up ${computer} && ortam exec ${computer}`,
+  )
+  await expect(owner.getByTestId("agent-key-replace")).toHaveCount(0)
+
+  await owner.goto("/agents/new")
+  await owner.getByTestId("new-agent-example-coding").click()
+  await owner.getByTestId("new-agent-name").fill("Second agent")
+  await owner.getByTestId("new-agent-ortam").check()
+  await owner.route("**/v1/agents", async (route) => {
+    if (route.request().method() !== "POST") return route.continue()
+    const saved = await route.fetch()
+    expect(saved.status()).toBe(201)
+    await route.fulfill({ status: 502, json: { error: "Lost creation response" } })
+  })
+  await owner.getByTestId("new-agent-go").click()
+  await expect(owner.getByTestId("agent-warning")).toContainText("Ortam host")
+  await owner.getByTestId("agent-start-runner").click()
+  await expect(owner.getByTestId("machines")).toContainText("Second agent")
+  await expect(owner.getByTestId("machines-ortam-command")).toHaveCount(1)
+  await expect(owner.getByTestId("machines-runner-command")).toHaveCount(0)
+})
+
+test("an existing pinned Ortam runner reconnects with its own replacement key", async ({
+  owner,
+}) => {
+  const agent = await makeAgent(owner, { name: "Analyst" })
+  const computer = `analyst@${"a".repeat(32)}`
+  const pull = await owner.request.post(`/v1/agents/${agent.id}/pull`, {
+    headers: { authorization: `Bearer ${agent.token}` },
+    data: { computer, limit: 1 },
+  })
+  expect(pull.ok(), await pull.text()).toBeTruthy()
+  const local = await makeAgent(owner, { name: "Local" })
+  await pullAs(owner, local)
+  await owner.goto("/agents")
+  const group = owner.getByRole("heading", { name: /Ortam.*analyst/ })
+  await expect(group).toBeVisible()
+  await expect(owner.getByRole("heading", { name: "Your machine", exact: true })).toBeVisible()
+  await owner.getByTestId(`agent-row-${agent.id}`).click()
+  await owner.getByTestId("agent-tab-settings").click()
+  await expect(owner.getByTestId("agent-ortam-shell")).toHaveText(
+    `ortam up ${computer} && ortam exec ${computer}`,
+  )
+  await expect(owner.getByText("10 minutes per model run")).toBeVisible()
+  await expect(owner.getByText(/check the task before retrying/)).toBeVisible()
+  await expect(owner.getByTestId("agent-machine")).toHaveCount(0)
+  await expect(owner.getByTestId("agent-machine-connect")).toHaveCount(0)
+  await expect(owner.getByTestId("agent-max-run")).toHaveCount(0)
+  await owner.getByTestId("agent-key-replace").click()
+  await owner.getByTestId("agent-key-confirm").click()
+  await expect(owner.getByTestId("agent-key-secret")).toContainText(` --ortam ${computer}`)
+  await owner.getByTestId("agent-key-done").click()
+  await owner.goto("/settings/machines")
+  await expect(owner.getByTestId("machines")).toContainText("Ortam · analyst")
+})
+
 test("a failed first task opens the saved agent instead of retrying on a different machine", async ({
   owner,
 }) => {
