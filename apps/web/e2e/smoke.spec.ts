@@ -898,6 +898,77 @@ test("New agent uses an owner runner and a saved Codex plan without cloud comput
   expect(calls.every((path) => path === "/v1/accounts")).toBeTruthy()
 })
 
+test("connect and disconnect an Ortam host before creating any agents", async ({
+  owner,
+  request,
+}, testInfo) => {
+  const personal = await (await owner.request.get("/v1/workspace")).json()
+  const team = await (
+    await owner.request.post("/v1/workspaces", { data: { name: "Field team" } })
+  ).json()
+  await owner.request.post("/v1/workspace/switch", { data: { id: personal.id } })
+  await owner.goto("/settings/machines")
+  await expect(owner.getByTestId("machines-ortam-workspace")).toHaveText("Personal")
+  await owner.getByTestId("user-menu-trigger").click()
+  await owner.getByTestId(`workspace-${team.id}`).click()
+  await expect(owner.getByTestId("machines-ortam-workspace")).toHaveText("Field team")
+  await expect(owner.getByTestId("machines-runner-command")).toHaveCount(0)
+
+  await owner.screenshot({ path: testInfo.outputPath("connect.png"), fullPage: true })
+  const pending = await request.post("/v1/ortam/connect", { data: { name: "worker-1" } })
+  expect(pending.status()).toBe(201)
+  const { code, token } = await pending.json()
+  const input = owner.getByLabel("Connection code")
+  const connect = owner.getByTestId("machines-ortam-connect")
+  await input.fill("ABCD-1234")
+  await expect(connect).toBeDisabled()
+  await input.fill(code === "000000000000" ? "111111111111" : "000000000000")
+  await connect.click()
+  await expect(owner.getByRole("alert")).toContainText("Check the code")
+  await input.fill(code.toLowerCase().replace(/(.{4})(.{4})(.{4})/, "$1-$2-$3"))
+  const approval = owner.waitForRequest(
+    (r) => r.method() === "POST" && new URL(r.url()).pathname === "/v1/ortam/host",
+  )
+  await connect.click()
+  expect((await approval).postDataJSON()).toEqual({ workspace_id: team.id, code })
+  await expect(owner).toHaveURL(/\/settings\/machines$/)
+  const host = owner.getByTestId("machines-ortam-host")
+  await expect(host).toContainText("worker-1")
+  await expect(host).toContainText("Waiting for first check-in")
+  const headers = { authorization: `Bearer ${token}` }
+  expect((await request.get("/v1/ortam/agents", { headers })).ok()).toBeTruthy()
+  await owner.reload()
+  await expect(host).toContainText("Last seen")
+  await owner.screenshot({ path: testInfo.outputPath("connected.png"), fullPage: true })
+  await owner.goto("/agents/new")
+  await owner.getByTestId("new-agent-ortam").check()
+  await expect(owner.getByTestId("new-agent-host")).toContainText("worker-1")
+  await owner.goto("/settings/machines")
+  const tab = await owner.context().newPage()
+  await tab.request.post("/v1/workspace/switch", { data: { id: personal.id } })
+  const other = await (
+    await request.post("/v1/ortam/connect", { data: { name: "worker-2" } })
+  ).json()
+  const paired = await tab.request.post("/v1/ortam/host", {
+    data: { workspace_id: personal.id, code: other.code },
+  })
+  expect(paired.ok()).toBeTruthy()
+  await owner.bringToFront()
+  await expect(owner.getByTestId("machines-ortam-retry")).toBeVisible()
+  await expect(owner.getByTestId("machines-ortam-disconnect")).toHaveCount(0)
+  await owner.getByTestId("machines-ortam-retry").click()
+  await expect(owner.getByTestId("machines-ortam-workspace")).toHaveText("Personal")
+  await expect(host).toContainText("worker-2")
+  await tab.request.post("/v1/workspace/switch", { data: { id: team.id } })
+  await tab.close()
+  await owner.reload()
+  await expect(host).toContainText("worker-1")
+  await owner.getByTestId("machines-ortam-disconnect").click()
+  await owner.getByTestId("machines-ortam-confirm").click()
+  await expect(input).toHaveValue("")
+  expect((await request.get("/v1/ortam/connect", { headers })).status()).toBe(403)
+})
+
 test("Ortam agents share one host setup and never need a runner key", async ({ owner }) => {
   await owner.goto("/agents/new")
   await owner.getByTestId("new-agent-example-coding").click()
@@ -928,13 +999,11 @@ test("Ortam agents share one host setup and never need a runner key", async ({ o
   await expect(owner.getByTestId("new-agent-runner-command")).toHaveCount(0)
   await expect(owner.getByTestId("agent-warning")).toContainText("Ortam host")
   await owner.getByTestId("agent-start-runner").click()
-  const workspace = await (await owner.request.get("/v1/workspace")).json()
   const origin = new URL(owner.url()).origin
   await expect(owner.getByTestId("machines-ortam-command")).toHaveText(
-    `derive login --server ${origin}
-derive runner prepare --ortam tools
-derive runner host --workspace ${workspace.id} --ortam-from tools --account ${agent.created_by} --server ${origin}`,
+    `derive connect --server ${origin}`,
   )
+  await expect(owner.getByLabel("Connection code")).toBeVisible()
   await expect(owner.getByTestId("machines-runner-command")).toHaveCount(0)
   await owner.getByTestId(`machine-agent-${agent.id}`).click()
   await owner.getByTestId("agent-tab-settings").click()

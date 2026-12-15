@@ -65,6 +65,7 @@ export function warningFor(
     return "Connect a model account in Settings to start cloud tasks."
   if (agent.machine === "derive") return null
   const machine = machineName(agent, names, meId)
+  if (agent.ortam_host && !agent.seen_at) return "Waiting for the Ortam host to pick up this agent."
   if (!agent.seen_at) return `${machine} has never connected. Tasks wait until it does.`
   if (runnerRecent(agent.seen_at)) return null
   return `${machine} last checked in ${when(agent.seen_at)}.`
@@ -126,7 +127,7 @@ export function AgentJobs({
                 data-testid="agent-start-runner"
                 className="font-medium underline"
               >
-                {agent.ortam_host ? "Set up your Ortam host." : "Start it from Settings."}
+                {agent.ortam_host ? "Check your Ortam host." : "Start it from Settings."}
               </Link>
             ))}
         </p>

@@ -574,6 +574,14 @@ export const customDomainsQuery = () =>
     queryFn: () => api.listWorkspaceDomains(),
   })
 
+export const ortamHostQuery = () =>
+  queryOptions({
+    queryKey: ["ortam-host"] as const,
+    queryFn: api.ortamHost,
+    staleTime: 0,
+    meta: { persist: false },
+  })
+
 export const agentRuntimeQuery = () =>
   queryOptions({
     queryKey: ["agents", "runtime", "boat"] as const,
