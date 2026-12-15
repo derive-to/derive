@@ -1,3 +1,4 @@
+import { isPin } from "ortam"
 import { z } from "zod"
 import { archiveRunnerPath } from "./runtime-setup"
 
@@ -78,12 +79,11 @@ const origin = z
     const url = new URL(value)
     return url.protocol === "https:" && value === url.origin
   })
-export const ortamPin = z.string().regex(/^[a-z0-9_][a-z0-9_.-]{0,127}@[a-f0-9]{32}$/)
 const ortamConfig = z
   .object({
     endpoint: origin,
     token: z.string().regex(/^[a-f0-9]{64}$/i),
-    tools: ortamPin,
+    tools: z.string().refine(isPin),
     workspaceId: z.string().min(1),
     creatorId: z.string().min(1),
   })

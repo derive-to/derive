@@ -226,7 +226,7 @@ describe("jobs: ask, pull, report", () => {
       expect(JSON.stringify(body.argv)).not.toContain("dkjob_")
       jobId = body.argv.at(-2)
       jobToken = body.stdin.trim()
-      if (calls.length > 5) return Response.json({ code: 75 })
+      if (calls.length > 5) return Response.json({ code: 75, stdout: "", stderr: "" })
       if (calls.length > 3) return Response.json({ error: "busy" }, { status: 503 })
       throw Error("lost reply")
     }
