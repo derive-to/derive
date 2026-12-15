@@ -88,6 +88,11 @@ export interface TypedTables {
   reviewRound: ReviewRoundRecord
   agentArtifactPin: { agent_id: string; org_id: string; artifact_id: string }
   agentMember: import("@derive/core").AgentMemberRecord
+  ortamHost: import("@derive/core").OrtamHost & {
+    token_hash: string
+    code_hash: string | null
+    expires_at: string | null
+  }
   agent: AgentRecord
   job: import("@derive/core").JobRecord
   jobMessage: import("@derive/core").JobMessageRecord

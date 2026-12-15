@@ -19,6 +19,21 @@ export interface AgentMemberRecord {
 }
 export type AgentWritePolicy = "publish" | "review"
 
+export interface OrtamHost {
+  id: string
+  name: string
+  org_id: string | null
+  user_id: string | null
+  seen_at: string | null
+}
+export interface NewOrtamHost {
+  id: string
+  name: string
+  token_hash: string
+  code_hash: string
+  expires_at: string
+}
+
 export type JobKind = "ask" | "scheduled" | "graph" | "node"
 export type JobStatus =
   | "queued"
@@ -456,6 +471,18 @@ export interface AccountPatch {
 /** The store half of the agent model. Generic over the agent row so this file never imports
  *  ports.ts (which imports it): MetaStore binds it to AgentRecord. */
 export interface AgentModelStore<Agent = unknown> {
+  createOrtamHost(host: NewOrtamHost, now: string): Promise<void>
+  findOrtamHost(tokenHash: string, now: string): Promise<OrtamHost | null>
+  getOrtamHost(orgId: string, userId: string): Promise<OrtamHost | null>
+  approveOrtamHost(
+    codeHash: string,
+    orgId: string,
+    userId: string,
+    now: string,
+  ): Promise<OrtamHost | null>
+  revokeOrtamHost(id: string, orgId: string, userId: string): Promise<boolean>
+  touchOrtamHost(id: string, now: string): Promise<void>
+
   /** The people an agent is shared with. Its creator holds it without a row. */
   listAgentMembers(agentId: string, orgId: string): Promise<AgentMemberRecord[]>
   /** One person's shares across a workspace's agents. */

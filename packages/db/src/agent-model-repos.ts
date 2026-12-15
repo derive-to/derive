@@ -11,6 +11,7 @@ import type {
   JobQuery,
   JobRecord,
   JobStatus,
+  OrtamHost,
   SkillUsageBucket,
   TriggerPatch,
   TriggerRecord,
@@ -26,6 +27,8 @@ import { type SQL, sql } from "drizzle-orm"
 // re-evaluates, and updates nothing rather than double-claiming; SQLite and D1 are single-writer.
 
 type Exec = (statement: SQL) => Promise<unknown[]>
+
+const HOST_FIELDS = sql`id, name, org_id, user_id, seen_at`
 
 const OPEN: readonly JobStatus[] = ["queued", "running", "needs_you"]
 
@@ -139,6 +142,43 @@ export function agentModelRepos(
   const getJob = (id: string) => first<JobRecord>(sql`SELECT * FROM job WHERE id = ${id}`)
 
   return {
+    async createOrtamHost(host, now) {
+      await execute(sql`DELETE FROM ortam_host WHERE expires_at <= ${now} RETURNING id`)
+      await execute(sql`
+        INSERT INTO ortam_host (id, name, token_hash, code_hash, expires_at)
+        VALUES (${host.id}, ${host.name}, ${host.token_hash}, ${host.code_hash}, ${host.expires_at})
+        RETURNING id`)
+    },
+    findOrtamHost(tokenHash, now) {
+      return first<OrtamHost>(sql`
+        SELECT ${HOST_FIELDS} FROM ortam_host
+        WHERE token_hash = ${tokenHash} AND (expires_at IS NULL OR expires_at > ${now})`)
+    },
+    getOrtamHost(orgId, userId) {
+      return first<OrtamHost>(sql`
+        SELECT ${HOST_FIELDS} FROM ortam_host WHERE org_id = ${orgId} AND user_id = ${userId}`)
+    },
+    approveOrtamHost(codeHash, orgId, userId, now) {
+      return first<OrtamHost>(sql`
+        UPDATE ortam_host SET org_id = ${orgId}, user_id = ${userId}, code_hash = NULL, expires_at = NULL
+        WHERE code_hash = ${codeHash} AND expires_at > ${now}
+          AND EXISTS (SELECT 1 FROM membership WHERE org_id = ${orgId} AND user_id = ${userId})
+          AND NOT EXISTS (SELECT 1 FROM ortam_host WHERE org_id = ${orgId} AND user_id = ${userId})
+        RETURNING ${HOST_FIELDS}`)
+    },
+    async revokeOrtamHost(id, orgId, userId) {
+      const removed = await execute(sql`
+        DELETE FROM ortam_host WHERE id = ${id} AND org_id = ${orgId} AND user_id = ${userId}
+        RETURNING id`)
+      return removed.length > 0
+    },
+    async touchOrtamHost(id, now) {
+      const before = new Date(Date.parse(now) - 60_000).toISOString()
+      await execute(sql`
+        UPDATE ortam_host SET seen_at = ${now} WHERE id = ${id} AND org_id IS NOT NULL
+          AND (seen_at IS NULL OR seen_at <= ${before}) RETURNING id`)
+    },
+
     // ---- Agents -----------------------------------------------------------------------
     async listAgentArtifactPins(agentId, orgId) {
       return rows<{ agent_id: string; org_id: string; artifact_id: string }>(

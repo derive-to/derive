@@ -3259,6 +3259,90 @@ export function runStoreContract(
       expect(await store.listAgentGrants(ORG, "u_share_ed")).toEqual([])
     })
 
+    describe("Ortam connections", () => {
+      const now = "2026-10-01T10:00:00.000Z"
+      const expires_at = "2026-10-01T10:10:00.000Z"
+      const enroll = async (org_id: string, user_id: string) =>
+        store.setMembership({ id: uuid(), org_id, user_id, role: "editor" })
+      const request = async () => {
+        const host = {
+          id: uuid(),
+          name: "linux",
+          token_hash: uuid(),
+          code_hash: uuid(),
+          expires_at,
+        }
+        await store.createOrtamHost(host, now)
+        return host
+      }
+
+      it("hides digests and rejects expired codes and tokens even before cleanup", async () => {
+        const user = uuid()
+        await enroll(ORG, user)
+        const host = await request()
+        expect(await store.findOrtamHost(host.token_hash, now)).toEqual({
+          id: host.id,
+          name: host.name,
+          org_id: null,
+          user_id: null,
+          seen_at: null,
+        })
+        expect(await store.findOrtamHost(host.token_hash, expires_at)).toBeNull()
+        expect(await store.approveOrtamHost(host.code_hash, ORG, user, expires_at)).toBeNull()
+        await store.createOrtamHost({ ...host, expires_at: "2026-10-01T10:20:00.000Z" }, expires_at)
+      })
+
+      it("consumes a code once across competing members and forgets the host on departure", async () => {
+        const users = [uuid(), uuid()] as const
+        for (const user of users) await enroll(ORG, user)
+        const host = await request()
+        const approve = (user: string) => store.approveOrtamHost(host.code_hash, ORG, user, now)
+        expect(await approve("nonmember")).toBeNull()
+        const approvals = await Promise.all(users.map(approve))
+        expect(approvals.filter(Boolean)).toHaveLength(1)
+        const user = approvals[0] ? users[0] : users[1]
+        const connected = {
+          id: host.id,
+          name: host.name,
+          org_id: ORG,
+          user_id: user,
+          seen_at: null,
+        }
+        expect(await store.findOrtamHost(host.token_hash, expires_at)).toEqual(connected)
+        expect(await store.getOrtamHost(ORG, user)).toEqual(connected)
+        await store.touchOrtamHost(host.id, now)
+        await store.touchOrtamHost(host.id, "2026-10-01T10:00:20.000Z")
+        expect((await store.getOrtamHost(ORG, user))?.seen_at).toBe(now)
+        await store.touchOrtamHost(host.id, expires_at)
+        expect((await store.getOrtamHost(ORG, user))?.seen_at).toBe(expires_at)
+        await store.removeMembership(ORG, user)
+        await enroll(ORG, user)
+        expect(await store.findOrtamHost(host.token_hash, now)).toBeNull()
+        expect(await store.getOrtamHost(ORG, user)).toBeNull()
+      })
+
+      it("allows only one host per membership and fences stale revocations", async () => {
+        const user = uuid()
+        await enroll(ORG, user)
+        const hosts = await Promise.all([request(), request()])
+        const approve = (host: (typeof hosts)[number]) =>
+          store.approveOrtamHost(host.code_hash, ORG, user, now)
+        const approvals = await Promise.all(hosts.map(approve))
+        expect(approvals.filter(Boolean)).toHaveLength(1)
+        const winner = approvals[0] ? hosts[0] : hosts[1]
+        const pending = approvals[0] ? hosts[1] : hosts[0]
+        expect(await store.revokeOrtamHost(winner.id, uuid(), user)).toBe(false)
+        expect(await store.revokeOrtamHost(winner.id, ORG, uuid())).toBe(false)
+        expect(await store.revokeOrtamHost(winner.id, ORG, user)).toBe(true)
+        expect(await store.findOrtamHost(winner.token_hash, now)).toBeNull()
+        expect(await approve(pending)).toMatchObject({ id: pending.id })
+        expect(await store.revokeOrtamHost(winner.id, ORG, user)).toBe(false)
+        expect((await store.getOrtamHost(ORG, user))?.id).toBe(pending.id)
+        await store.deleteUserData(user)
+        expect(await store.findOrtamHost(pending.token_hash, now)).toBeNull()
+      })
+    })
+
     it("reserves Ortam host jobs for the pinned runner even before enrollment", async () => {
       const agent = await mkAgent({ ortam_host: 1 })
       const job = await mkJob(agent.id)

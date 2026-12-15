@@ -305,6 +305,19 @@ CREATE TABLE IF NOT EXISTS agent_member (
   FOREIGN KEY (agent_id) REFERENCES agent(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS ortam_host (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  code_hash TEXT UNIQUE,
+  expires_at TEXT,
+  org_id TEXT,
+  user_id TEXT,
+  seen_at TEXT,
+  UNIQUE (org_id, user_id),
+  FOREIGN KEY (org_id, user_id) REFERENCES membership(org_id, user_id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS job (
   id TEXT PRIMARY KEY,
   org_id TEXT NOT NULL,
@@ -961,6 +974,8 @@ CREATE TABLE IF NOT EXISTS view_read (
     created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
     PRIMARY KEY (artifact_id, viewer)
   );
+
+CREATE INDEX IF NOT EXISTS ortam_host_expiry ON ortam_host (expires_at);
 
 CREATE INDEX IF NOT EXISTS job_agent_status ON job (agent_id, status, created_at);
 
