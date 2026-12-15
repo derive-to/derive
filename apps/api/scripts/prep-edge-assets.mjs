@@ -1,23 +1,15 @@
 // Prepare the SPA build output (apps/web/dist/client) for Cloudflare Workers Static
 // Assets, so the worker can serve the whole app same-origin with the API:
 //
-//  - copy `_shell.html` -> `index.html`: Workers' `not_found_handling =
-//    "single-page-application"` serves `/index.html` for any non-asset route, which is
-//    how client-side routing (/login, /settings, ...) survives a hard refresh.
-//  - remove the Pages-style `_redirects` (`/*  /_shell.html  200`): on Workers that
-//    catch-all also rewrites `/assets/*`, so JS/CSS get served as HTML and the SPA never
-//    boots. `not_found_handling` replaces it correctly (real files win over the fallback).
+//  - copy `_shell.html` to `index.html` so the Worker can request "/" for client routes.
+//  - drop the Pages catch-all. Missing assets must return 404, never the shell.
 //  - copy KaTeX (the typesetter rendered LaTeX pages load through
 //    `/raw/vendor/katex/<version>/`) into `vendor/katex/<version>/`, where the worker's
 //    `vendorAsset` reads it from static assets. Only the two bundles and the woff2 fonts:
 //    every browser the app supports prefers woff2, so the woff/ttf fallbacks are dead
 //    weight on the edge.
-//  - write a `_headers` file so Vite's content-hashed `/assets/*` get a one-year
-//    immutable Cache-Control. Static Assets defaults to `max-age=0, must-revalidate`
-//    (right for the shell, which changes every deploy) but that re-validates every
-//    fingerprinted chunk on each load. The hash in the filename already busts the
-//    cache on change, so these are safe to pin. `_headers` only applies to assets the
-//    static layer serves directly — `/assets/*` is not in run_worker_first, so it does.
+//  - write security and vendor headers. The Worker sets the cache policy for
+//    /assets/* because _headers matches missing files as well as successful responses.
 //
 // Run via `pnpm --filter @derive/api build:web` (which builds apps/web first). Idempotent.
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
@@ -70,9 +62,6 @@ writeFileSync(
     "  X-Content-Type-Options: nosniff",
     "  Strict-Transport-Security: max-age=63072000; includeSubDomains; preload",
     "  Referrer-Policy: strict-origin-when-cross-origin",
-    "",
-    "/assets/*",
-    "  Cache-Control: public, max-age=31536000, immutable",
     "",
     "/vendor/*",
     "  Cache-Control: public, max-age=31536000, immutable",

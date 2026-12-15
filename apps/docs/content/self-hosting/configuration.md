@@ -451,13 +451,16 @@ and reconcile an existing one.
 >   `pnpm --filter @derive/api migrate:auth` (dry run). (`gen-auth-schema.ts` remains a
 >   one-shot dump of the full auth DDL for a brand-new DB; routine deploys don't need it.)
 
-The worker serves the SPA (login, library, settings) same-origin with the API, so there
-is no CORS or cross-site cookie config. `[assets]` in `wrangler.toml` points at
-`apps/web/dist/client` with `not_found_handling = "single-page-application"`, and
-`run_worker_first` routes `/v1`, `/api`, `/raw`, `/a/*`, and `/healthz` to the worker
-while every other path serves a static file or the SPA shell. `pnpm build:web` builds
-apps/web and preps the output (writes `index.html`, drops the Pages-only `_redirects`
-catch-all that otherwise hijacks `/assets/*`); see `apps/api/scripts/prep-edge-assets.mjs`.
+The Worker serves the app and the API on the same origin. In `wrangler.toml`,
+`[assets]` points to `apps/web/dist/client`. The Worker selects the app shell for
+known client routes such as `/login` and `/settings`. Keep `run_worker_first = true`
+and `not_found_handling = "none"`. Missing files under `/assets/` must return
+`404` with `Cache-Control: no-store`. Only successful requests for hashed files
+get a one-year cache lifetime.
+
+Run `pnpm --filter @derive/api build:web` to build the app and prepare the files.
+`apps/api/scripts/prep-edge-assets.mjs` writes `index.html` and removes the
+Pages catch-all rule from the output.
 
 ### Upgrading an existing D1 database
 
