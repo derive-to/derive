@@ -54,6 +54,7 @@ import {
   unlockCookie,
   unlockToken,
 } from "./lib/crypto"
+import type { Ortam } from "./lib/env"
 import { fail, VIEWER_COOKIE, WS_COOKIE } from "./lib/http"
 import { INSTANCE_SETTINGS_ID } from "./lib/instance-settings"
 import { catalogOf, type GatewayConfig, type ModelCatalog } from "./lib/model-catalog"
@@ -141,6 +142,7 @@ export interface SessionUser {
 }
 
 export interface AppDeps {
+  ortam?: Ortam
   runtime?: RuntimeConfig
   runtimeFetch?: typeof fetch
 

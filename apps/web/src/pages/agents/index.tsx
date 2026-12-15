@@ -17,6 +17,7 @@ import { useJobEvents } from "@/lib/use-job-events"
 import { JobRow } from "./agent-jobs"
 import {
   cronLabel,
+  expectsCheckIn,
   firstLine,
   groupAgents,
   type MachineGroup,
@@ -105,8 +106,7 @@ export function AgentsHome() {
   // that differs (each agent has its own runner process on the same machine).
   const agentRow = (agent: ListedAgent, groupOn?: boolean) => {
     const active = running.get(agent.id)?.[0]
-    const own =
-      agent.machine === "owner" && groupOn !== undefined ? machineState(agent.seen_at) : null
+    const own = expectsCheckIn(agent) && groupOn !== undefined ? machineState(agent.seen_at) : null
     const differs = own !== null && (own === "On") !== groupOn
     const queued = waiting.get(agent.id) ?? []
     const schedule = schedulesOf(agent.triggers)[0]
@@ -160,7 +160,7 @@ export function AgentsHome() {
     )
   }
   const machineGroup = (m: MachineGroup<ListedAgent>) => {
-    const state = machineState(m.seenAt)
+    const state = m.ortam_managed ? undefined : machineState(m.seenAt)
     return (
       <Group
         key={m.key}

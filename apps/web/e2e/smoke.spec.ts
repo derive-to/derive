@@ -984,6 +984,68 @@ test("connect and disconnect an Ortam host before creating any agents", async ({
   expect((await request.get("/v1/ortam/connect", { headers })).status()).toBe(403)
 })
 
+test("managed Ortam runs without pairing or a runner check-in", async ({ owner }) => {
+  const workspace = await (await owner.request.get("/v1/workspace")).json()
+  await owner.request.post("/v1/accounts", {
+    data: { provider: "codex", kind: "api_key", secret: "fixture-key" },
+  })
+  const computer = `derive-ag_coding@${"a".repeat(32)}`
+  await owner.route("**/v1/ortam/host", (route) =>
+    route.fulfill({ json: { workspace_id: workspace.id, host: null, managed: true } }),
+  )
+  await owner.route("**/v1/agents", async (route) => {
+    if (route.request().method() !== "GET") return route.continue()
+    const response = await route.fetch()
+    const { agents } = await response.json()
+    const managed = agents.flatMap((agent: { ortam_host: boolean }) => {
+      if (!agent.ortam_host) return [agent]
+      const fresh = { ...agent, ortam_managed: true }
+      return [
+        { ...fresh, computer },
+        { ...fresh, id: "ag_fresh", name: "Fresh agent" },
+      ]
+    })
+    await route.fulfill({ response, json: { agents: managed } })
+  })
+  await owner.route("**/v1/agents/ag_*", async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({
+      response,
+      json: { ...(await response.json()), ortam_managed: true, computer },
+    })
+  })
+
+  await owner.goto("/agents/new")
+  await owner.getByTestId("new-agent-example-coding").click()
+  await owner.getByTestId("new-agent-machine-ortam").click()
+  await expect(owner.getByTestId("new-agent-host")).toContainText("managed Ortam")
+  await expect(owner.getByTestId("new-agent-host-settings")).toHaveCount(0)
+  await owner.getByTestId("new-agent-start-now").check()
+  await owner.getByTestId("new-agent-go").click()
+  await expect(owner.getByTestId("agent-tab-settings")).toBeVisible()
+  await expect(owner.getByTestId("agent-warning")).toHaveCount(0)
+  await owner.getByTestId("agent-tab-settings").click()
+  await expect(owner.getByText("Managed Ortam", { exact: true })).toBeVisible()
+  await expect(owner.getByTestId("agent-ortam-host")).toHaveCount(0)
+  await expect(owner.getByTestId("agent-ortam-shell")).toHaveText(
+    `ortam up ${computer} && ortam exec ${computer}`,
+  )
+  await owner.goto("/agents")
+  await expect(owner.getByRole("heading", { name: "Managed Ortam" })).toBeVisible()
+  await expect(owner.getByTestId("agent-row-ag_fresh")).toBeVisible()
+  await expect(owner.getByTestId("agents-group-not-set-up")).toHaveCount(0)
+  await owner.getByTestId("agents-tab-tasks").click()
+  await expect(owner.getByTestId("agents-tasks")).toContainText("Waiting for its turn")
+  await owner.getByTestId("nav-inbox").click()
+  await expect(owner.getByTestId("inbox-empty")).toBeVisible()
+  await owner.goto("/settings/machines")
+  await expect(owner.getByTestId("machines-ortam-workspace")).toHaveText("Personal")
+  await expect(owner.getByTestId("machines")).toContainText("Managed Ortam")
+  await expect(owner.getByTestId("machines")).not.toContainText("Waiting for agent check-in")
+  await expect(owner.getByLabel("Connection code")).toHaveCount(0)
+  await expect(owner.getByTestId("machines-ortam-disconnect")).toHaveCount(0)
+})
+
 test("Ortam agents share one host setup and never need a runner key", async ({ owner }) => {
   await owner.goto("/agents/new")
   await owner.getByTestId("new-agent-example-coding").click()

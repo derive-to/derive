@@ -26,7 +26,7 @@ import { nodeSandbox } from "./lib/code-sandbox-node"
 import { answerDeriveMention } from "./lib/comment-turn"
 import { sweepExpiredDrafts } from "./lib/drafts"
 import { buildAuthEmail, emailDeliverySender, logEmailSender, resendEmailSender } from "./lib/email"
-import { runtimeFromEnv } from "./lib/env"
+import { ortamFromEnv, runtimeFromEnv } from "./lib/env"
 import { sharpShrinker } from "./lib/image-shrink-node"
 import { graphAware, graphPass } from "./lib/job-graph"
 import { machineDepsFrom, machinePass } from "./lib/job-machine"
@@ -40,6 +40,7 @@ import {
 } from "./lib/model-catalog"
 import { modelSource, readLibrary } from "./lib/model-library"
 import { jobAnnouncer } from "./lib/notify-job"
+import { ortamPass } from "./lib/ortam"
 import { NODE_REPO_CAPS } from "./lib/repo-fetch"
 import { mountWeb } from "./lib/serve-web"
 import { signupPolicy } from "./lib/signup-policy"
@@ -489,10 +490,12 @@ const importWorker = cfg.backgroundWorkers
 const gateway = modelGateway()
 
 const runtimeConfig = runtimeFromEnv(process.env)
+const ortam = ortamFromEnv(process.env.DERIVE_ORTAM, cfg.baseUrl)
 const app = createApp({
   // An attended editor save answers once its version is stored; indexing and realtime follow.
   detachAfterResponse: true,
   runtime: runtimeConfig,
+  ortam,
   meta,
   // Self-host: whatever the image was built from. Docker builds can pass it; a source run
   // reports "dev". Same contract as the edge — /healthz answers "what is running".
@@ -643,6 +646,7 @@ editSessionSweepTimer?.unref?.()
 // needed wherever background workers run, so it is not behind an opt-in.
 let jobTimer: ReturnType<typeof setInterval> | undefined
 if (cfg.backgroundWorkers) {
+  let dispatching = false
   let ticking = false
   const tick = () => {
     if (ticking) return
@@ -664,6 +668,7 @@ if (cfg.backgroundWorkers) {
       announce,
     })
     const graphs = graphAware({
+      ortam,
       meta,
       blobs,
       bus: backplane,
@@ -673,6 +678,15 @@ if (cfg.backgroundWorkers) {
     void jobTick(graphs, new Date())
       .then(() => graphPass(graphs))
       .then(() => (machines ? machinePass(machines) : undefined))
+      .then(() => {
+        if (!ortam || dispatching) return
+        dispatching = true
+        void ortamPass(graphs, cfg.baseUrl)
+          .catch(() => log.warn("Ortam dispatch failed"))
+          .finally(() => {
+            dispatching = false
+          })
+      })
       .catch(() => log.warn("job tick failed"))
       .finally(() => {
         ticking = false

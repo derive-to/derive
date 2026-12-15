@@ -494,7 +494,13 @@ export interface AgentModelStore<Agent = unknown> {
   ): Promise<OrtamHost | null>
   revokeOrtamHost(id: string, orgId: string, userId: string): Promise<boolean>
   touchOrtamHost(id: string, now: string): Promise<void>
-  listOrtamWork(orgId: string, userId: string, now: string, writesOn: boolean): Promise<OrtamWork[]>
+  listOrtamWork(
+    orgId: string,
+    userId: string,
+    now: string,
+    writesOn: boolean,
+    selection?: "queued" | "roster",
+  ): Promise<OrtamWork[]>
 
   /** The people an agent is shared with. Its creator holds it without a row. */
   listAgentMembers(agentId: string, orgId: string): Promise<AgentMemberRecord[]>

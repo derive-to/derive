@@ -7977,6 +7977,8 @@ export interface components {
              * @enum {string}
              */
             machine: "owner" | "derive";
+            /** @description Derive starts jobs directly through Ortam. */
+            ortam_managed?: boolean;
             /** @description This agent runs on its creator's Ortam host. */
             ortam_host: boolean;
             /** @description The computer pinned to this owner runner. */

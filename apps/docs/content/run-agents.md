@@ -185,7 +185,7 @@ by the creator.
 
 ### Run an owner agent on Ortam
 
-Connect a Linux server once. Each Ortam agent you create in that workspace gets its own persistent computer. Other workspace members connect their own hosts. You can close the terminal after setup.
+Each Ortam agent gets its own persistent Linux computer. Choose **Ortam** in **New agent**. If Derive says the host is managed, choose a saved model account and you're ready. Otherwise, connect your own server once per workspace.
 
 Use a trusted Linux server with [Ortam](https://github.com/mertozgun/nano-ortam/releases) 0.21 or later, a Debian base image, Derive CLI 0.11 or later and systemd user services. Run this as the user who runs Ortam.
 
@@ -222,6 +222,35 @@ Finish any pending agent setup with CLI 0.9 before upgrading. The new host canno
 If a task has no confirmed result, check the task and files before retrying. An external action may have succeeded.
 
 Use this for trusted work. Anyone you invite can direct the agent. Files, tools and background processes can outlive a task. Deleting the agent doesn't delete its computer. A replacement with the same name won't reconnect. Existing agents with individual keys still use `runner serve`. Interactive `derive code` sessions require **boat.dev**.
+
+#### Send jobs directly to Ortam
+
+If you operate both services, Derive can start work over HTTPS. You can skip pairing and the polling service. Use a dedicated [Ortam API](https://github.com/mertozgun/nano-ortam/blob/main/docs/api.md) behind HTTPS. Its token controls every computer on that deployment. Keep it in the Derive server's secret store, out of guests, browsers and previews.
+
+1. Prepare a stopped tools computer. Reuse the full ID printed during `derive connect`, or run the CLI 0.11 installer on the Ortam server from a Derive checkout with CLI dependencies installed.
+
+   ```bash
+   node --input-type=module -e '
+     import { prepare } from "./packages/cli/src/ortam.js"
+     console.log(await prepare(null, console.log))
+   '
+   ```
+
+2. Set `BASE_URL` to Derive’s public HTTPS origin. Set `DERIVE_ORTAM` on every API and scheduler instance to one JSON secret. Use the workspace ID and the user ID of the person who creates the agents.
+
+   ```json
+   {
+     "workspaceId": "WORKSPACE_ID",
+     "creatorId": "USER_ID",
+     "endpoint": "https://ortam.example.com",
+     "tools": "NAME@ID",
+     "token": "ORTAM_API_TOKEN"
+   }
+   ```
+
+3. When switching an existing host, finish running jobs and pending enrollments first. Keep the same storage and computer IDs. Stop the old poller with `systemctl --user disable --now derive-ortam.service`. Restart Derive and check **Settings → Machines**.
+
+Only that person's Ortam agents in that workspace use the endpoint. Other people can still pair their own hosts. Derive makes a stopped copy for a managed agent when its first task arrives. Keep the tools computer stopped. A missing launch reply leaves the job running until the runner reports or its lease expires. Inspect the work before retrying. To roll back, remove the secret and restart Derive before re-enabling a previously paired host.
 
 ### Keep a runner running
 

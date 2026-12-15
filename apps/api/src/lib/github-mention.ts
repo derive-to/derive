@@ -42,8 +42,7 @@ import {
 import { commentRefused, quietMentions, recordAckComment } from "./github-comment-reply"
 import type { GithubDelivery } from "./github-events"
 import { agentCatalogFor, type HandOffSurface, withHandOff } from "./hand-off"
-import { graphAware } from "./job-graph"
-import { machineWakeFor } from "./job-machine"
+import { jobDepsFrom, machineWakeFor } from "./job-machine"
 import type { ModelSource } from "./model-library"
 import {
   declineTurn,
@@ -760,13 +759,7 @@ export const runGithubMentionTurnById = async (
     handOff = offered
       ? withHandOff(chatTools, {
           meta,
-          jobDeps: graphAware({
-            meta,
-            cloud: { secret: ctx.deps.encryptionKey, config: ctx.deps.runtime },
-            bus: ctx.backplane,
-            blobs: ctx.blobs,
-            announce: ctx.announceJob,
-          }),
+          jobDeps: jobDepsFrom(ctx),
           org,
           askerId,
           catalog,
@@ -870,18 +863,7 @@ export const runGithubMentionTurnById = async (
     // A Derive-machine agent starts now rather than at the next tick; after the comment,
     // because the person is waiting for the comment and not for the machine.
     if (handed?.kind === "handed_off") {
-      const wake = await machineWakeFor(
-        meta,
-        {
-          secret: ctx.deps.encryptionKey,
-          server: ctx.deps.baseUrl,
-          config: ctx.deps.runtime,
-          fetcher: ctx.deps.runtimeFetch,
-          bus: ctx.backplane,
-          announce: ctx.announceJob,
-        },
-        handed.job,
-      ).catch(() => null)
+      const wake = await machineWakeFor(ctx, handed.job, "mention").catch(() => null)
       if (wake)
         await wake().catch((e) =>
           log.warn("hand_off machine wake failed", { job: handed.job.id, error: String(e) }),

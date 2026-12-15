@@ -449,7 +449,7 @@ export type Notification = components["schemas"]["Notification"]
 /** An outbound webhook, without its signing secret. Generated from the OpenAPI spec. */
 export type Webhook = components["schemas"]["Webhook"]
 export type OrtamHost = { id: string; name: string; seen_at: string | null }
-type HostConnection = { workspace_id: string; host: OrtamHost | null }
+type HostConnection = { workspace_id: string; host: OrtamHost | null; managed?: boolean }
 
 /** A workspace-registered agent. Generated from the OpenAPI spec. */
 export type Agent = components["schemas"]["Agent"]

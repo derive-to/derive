@@ -25,8 +25,7 @@ import { liveChatArrival, refusalMessage } from "./chat-gate"
 import { buildChatTools, type ChatToolSurface } from "./chat-tools"
 import { runChatTurn } from "./chat-turn"
 import { agentCatalogFor, type HandOffSurface, withHandOff } from "./hand-off"
-import { graphAware } from "./job-graph"
-import { machineWakeFor } from "./job-machine"
+import { jobDepsFrom, machineWakeFor } from "./job-machine"
 import { isServerNote } from "./jobs"
 import type { ModelSource } from "./model-library"
 import {
@@ -1013,13 +1012,7 @@ export const runSlackMentionTurnById = async (
     handOff = offered
       ? withHandOff(chatTools, {
           meta,
-          jobDeps: graphAware({
-            meta,
-            cloud: { secret: ctx.deps.encryptionKey, config: ctx.deps.runtime },
-            bus: ctx.backplane,
-            blobs: ctx.blobs,
-            announce: ctx.announceJob,
-          }),
+          jobDeps: jobDepsFrom(ctx),
           org,
           askerId,
           catalog,
@@ -1161,18 +1154,7 @@ export const runSlackMentionTurnById = async (
     // A Derive-machine agent starts now rather than at the next tick. After the reply, because
     // the person is waiting for the acknowledgement and not for the machine.
     if (handed?.kind === "handed_off") {
-      const wake = await machineWakeFor(
-        meta,
-        {
-          secret: ctx.deps.encryptionKey,
-          server: ctx.deps.baseUrl,
-          config: ctx.deps.runtime,
-          fetcher: ctx.deps.runtimeFetch,
-          bus: ctx.backplane,
-          announce: ctx.announceJob,
-        },
-        handed.job,
-      ).catch(() => null)
+      const wake = await machineWakeFor(ctx, handed.job, "mention").catch(() => null)
       if (wake)
         await wake().catch((e) =>
           log.warn("hand_off machine wake failed", { job: handed.job.id, error: String(e) }),

@@ -1,3 +1,4 @@
+import { z } from "zod"
 import { archiveRunnerPath } from "./runtime-setup"
 
 // Runtime-neutral env parsing shared by the Node (config.ts) and Cloudflare Worker
@@ -69,3 +70,32 @@ export const slackFromEnv = (env: {
 /** The vanity-subdomain base host, lowercased with leading/trailing dots stripped. */
 export const subdomainBaseFromEnv = (env: { DERIVE_SUBDOMAIN_BASE?: string }): string | undefined =>
   env.DERIVE_SUBDOMAIN_BASE?.toLowerCase().replace(/^\.+|\.+$/g, "") || undefined
+
+const origin = z
+  .string()
+  .url()
+  .refine((value) => {
+    const url = new URL(value)
+    return url.protocol === "https:" && value === url.origin
+  })
+export const ortamPin = z.string().regex(/^[a-z0-9_][a-z0-9_.-]{0,127}@[a-f0-9]{32}$/)
+const ortamConfig = z
+  .object({
+    endpoint: origin,
+    token: z.string().regex(/^[a-f0-9]{64}$/i),
+    tools: ortamPin,
+    workspaceId: z.string().min(1),
+    creatorId: z.string().min(1),
+  })
+  .strict()
+export type Ortam = z.infer<typeof ortamConfig>
+
+export function ortamFromEnv(raw?: string, server?: string): Ortam | undefined {
+  if (!raw) return
+  try {
+    if (origin.parse(server) !== server) throw Error("Invalid Derive origin")
+    return ortamConfig.parse(JSON.parse(raw))
+  } catch {
+    throw new Error("Check DERIVE_ORTAM and the Derive HTTPS base URL.")
+  }
+}

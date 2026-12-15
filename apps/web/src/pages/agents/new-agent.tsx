@@ -398,6 +398,10 @@ export function NewAgent() {
               <p role="alert">Your workspace changed. Reload before creating an agent.</p>
             ) : ortam && workspace.isError && !workspace.data ? (
               <p role="alert">Couldn’t load your workspace. Reload before creating an agent.</p>
+            ) : ortam && host.isSuccess && host.data.managed ? (
+              <p data-testid="new-agent-host" className="text-muted-foreground">
+                Tasks run on managed Ortam. No host setup needed.
+              </p>
             ) : ortam ? (
               <p data-testid="new-agent-host" className="text-muted-foreground wrap-anywhere">
                 {host.isPending

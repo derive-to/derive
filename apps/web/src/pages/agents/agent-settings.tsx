@@ -41,6 +41,7 @@ import { RunsOnField } from "./agent-runs-on"
 import { TriggersField } from "./agent-triggers"
 import {
   accountUsable,
+  expectsCheckIn,
   isOrtamPin,
   modelChoices,
   ortamName,
@@ -117,7 +118,9 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
           <Field label="Machine">Unavailable</Field>
         ) : (
           <Field label="Machine">
-            {ortam ? (
+            {agent.ortam_managed ? (
+              <span>Managed Ortam</span>
+            ) : ortam ? (
               <span className="break-all">{computer ? ortamName(computer) : "Ortam host"}</span>
             ) : (
               <Segmented
@@ -131,7 +134,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
                 ]}
               />
             )}
-            {agent.machine === "owner" && (
+            {expectsCheckIn(agent) && (
               <Sub>
                 {agent.seen_at
                   ? `${runnerRecent(agent.seen_at) ? "Connected" : "Last seen"} ${when(agent.seen_at)}`
@@ -140,7 +143,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
                     : "Not connected yet"}
               </Sub>
             )}
-            {agent.ortam_host && agent.created_by === me?.id && (
+            {agent.ortam_host && !agent.ortam_managed && agent.created_by === me?.id && (
               <Link
                 to="/settings/$section"
                 params={{ section: "machines" }}
