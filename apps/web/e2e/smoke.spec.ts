@@ -944,6 +944,8 @@ test("connect and disconnect an Ortam host before creating any agents", async ({
   await owner.getByTestId("new-agent-ortam").check()
   await expect(owner.getByTestId("new-agent-host")).toContainText("worker-1")
   await owner.goto("/settings/machines")
+  await expect(owner.getByTestId("machines-ortam-workspace")).toHaveText("Field team")
+  await expect(host).toContainText("worker-1")
   const tab = await owner.context().newPage()
   await tab.request.post("/v1/workspace/switch", { data: { id: personal.id } })
   const other = await (
