@@ -448,6 +448,9 @@ export type DirUser = components["schemas"]["DirUser"]
 export type Notification = components["schemas"]["Notification"]
 /** An outbound webhook, without its signing secret. Generated from the OpenAPI spec. */
 export type Webhook = components["schemas"]["Webhook"]
+export type OrtamHost = { id: string; name: string; seen_at: string | null }
+type HostConnection = { workspace_id: string; host: OrtamHost | null }
+
 /** A workspace-registered agent. Generated from the OpenAPI spec. */
 export type Agent = components["schemas"]["Agent"]
 /** An agent as the workspace list returns it: with its schedules and when it last had work. */
@@ -1387,6 +1390,11 @@ export const api = {
     f(`/v1/reports/${id}/dismiss`, opts({})).then(j),
 
   listAgents: (): Promise<{ agents: ListedAgent[] }> => f("/v1/agents", opts()).then(j),
+  ortamHost: (): Promise<HostConnection> => f("/v1/ortam/host", opts()).then(j),
+  connectOrtamHost: (workspace_id: string, code: string): Promise<HostConnection> =>
+    f("/v1/ortam/host", opts({ workspace_id, code })).then(j),
+  disconnectOrtamHost: (id: string): Promise<HostConnection> =>
+    f(`/v1/ortam/host/${encodeURIComponent(id)}`, { ...opts(), method: "DELETE" }).then(j),
   computeConnection: () =>
     f("/v1/runtime/connection", opts()).then(j) as Promise<
       components["schemas"]["ComputeConnection"]

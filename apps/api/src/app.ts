@@ -479,6 +479,8 @@ export function createApp(deps: AppDeps): Hono {
   // OPTIONS preflights pass through to CORS. All three allowed actions are
   // ephemeral and identity-safe (the server, not the client, names the viewer).
   const ANON_WRITE_ALLOW = [
+    /^\/v1\/ortam\/connect$/, // Expiring pairing request. Only direct human approval authorizes it.
+    /^\/v1\/ortam\/agents\/[^/]+\/pull$/, // Dedicated host bearer checked in the runner route.
     /^\/v1\/artifacts\/[^/]+\/presence$/, // ephemeral "I'm viewing" heartbeat
     /^\/v1\/artifacts\/[^/]+\/cursor$/, // ephemeral live cursor (viral viewing)
     /^\/v1\/artifacts\/[^/]+\/view$/, // de-duped, anonymous-safe view counter

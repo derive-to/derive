@@ -7234,7 +7234,7 @@
         "tags": [
           "Agents"
         ],
-        "summary": "Create an agent. Ortam hosts use your login instead of an agent key.",
+        "summary": "Create an agent. Ortam agents run on your connected host.",
         "requestBody": {
           "required": true,
           "content": {

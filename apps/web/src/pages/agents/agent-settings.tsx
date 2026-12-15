@@ -135,7 +135,9 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
               <Sub>
                 {agent.seen_at
                   ? `${runnerRecent(agent.seen_at) ? "Connected" : "Last seen"} ${when(agent.seen_at)}`
-                  : "Not connected yet"}
+                  : agent.ortam_host
+                    ? "Waiting for agent check-in"
+                    : "Not connected yet"}
               </Sub>
             )}
             {agent.ortam_host && agent.created_by === me?.id && (
@@ -145,7 +147,7 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
                 data-testid="agent-ortam-host"
                 className="text-sm text-muted-foreground underline"
               >
-                Ortam host setup
+                Manage Ortam host
               </Link>
             )}
             {computer && isOrtamPin(computer) && (
@@ -187,7 +189,11 @@ export function AgentSettings({ agent, names, isWorkspaceOwner }: Props) {
             )}
           </Field>
         )}
-        <AccountField agent={agent} edit={edit} onSave={set} />
+        <AccountField
+          agent={agent}
+          edit={edit && (!agent.ortam_host || me?.id === agent.created_by)}
+          onSave={set}
+        />
         <ModelField agent={agent} edit={edit} onSave={set} />
         {ortam ? (
           <Field label="Run time">

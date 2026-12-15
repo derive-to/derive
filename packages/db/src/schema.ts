@@ -65,6 +65,7 @@ import type {
 } from "@derive/core"
 import { sql } from "drizzle-orm"
 import {
+  foreignKey,
   getTableConfig,
   index,
   integer,
@@ -719,6 +720,28 @@ export const agentMember = sqliteTable(
     created_at: text("created_at").notNull().default(now),
   },
   (t) => [uniqueIndex("agent_member_pair").on(t.agent_id, t.user_id)],
+)
+
+export const ortamHost = sqliteTable(
+  "ortam_host",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    token_hash: text("token_hash").notNull().unique(),
+    code_hash: text("code_hash").unique(),
+    expires_at: text("expires_at"),
+    org_id: text("org_id"),
+    user_id: text("user_id"),
+    seen_at: text("seen_at"),
+  },
+  (t) => [
+    uniqueIndex("ortam_host_member").on(t.org_id, t.user_id),
+    index("ortam_host_expiry").on(t.expires_at),
+    foreignKey({
+      columns: [t.org_id, t.user_id],
+      foreignColumns: [membership.org_id, membership.user_id],
+    }).onDelete("cascade"),
+  ],
 )
 
 // ---- The agent model (core agent-model.ts) ------------------------------------------------
@@ -1659,6 +1682,7 @@ const TABLES = [
   agent,
   agentArtifactPin,
   agentMember,
+  ortamHost,
   job,
   jobMessage,
   agentTrigger,

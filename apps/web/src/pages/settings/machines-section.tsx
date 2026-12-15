@@ -1,9 +1,14 @@
 import { useQuery } from "@tanstack/react-query"
 import { Link } from "@tanstack/react-router"
-import { type Agent, API_BASE } from "@/api"
+import { useState } from "react"
+import { type Agent, API_BASE, api, type OrtamHost, workspaceDisplayName } from "@/api"
+import { ConfirmDialog } from "@/components/shared/confirm-dialog"
 import { LoadError } from "@/components/shared/load-error"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { useAuth } from "@/ctx"
-import { agentsQuery, workspaceQuery } from "@/lib/queries"
+import { agentsQuery, ortamHostQuery, workspacesQuery } from "@/lib/queries"
+import { useApiMutation } from "@/lib/use-api-mutation"
 import {
   machineName,
   ownerMachines,
@@ -23,6 +28,7 @@ export function MachinesSection() {
   const names = useMemberNames()
   return (
     <SettingsSection title="Machines">
+      <OrtamSetup />
       {agents.isError ? (
         <LoadError
           title="Couldn’t load machines."
@@ -41,7 +47,6 @@ export function MachinesSection() {
 function Machines({ agents, names }: { agents: Agent[]; names: Map<string, string> }) {
   const { me } = useAuth()
   const machines = ownerMachines(agents)
-  const host = machines.some((m) => m.ortam_host && m.created_by === me?.id)
   const runners = machines.filter((m) => !m.ortam_host)
   const onDerive = agents.filter((a) => a.machine === "derive")
   return (
@@ -59,7 +64,11 @@ function Machines({ agents, names }: { agents: Agent[]; names: Map<string, strin
                 <Machine
                   mark={{
                     on: runnerRecent(machine.seenAt),
-                    label: machine.seenAt ? `Last seen ${when(machine.seenAt)}` : "Never connected",
+                    label: machine.seenAt
+                      ? `Last seen ${when(machine.seenAt)}`
+                      : machine.ortam_host
+                        ? "Waiting for agent check-in"
+                        : "Never connected",
                   }}
                 />
               </Meta>
@@ -75,8 +84,7 @@ function Machines({ agents, names }: { agents: Agent[]; names: Map<string, strin
           )}
         </Group>
       )}
-      {host && me && <OrtamSetup account={me.id} />}
-      {(runners.length > 0 || !machines.length) && (
+      {runners.length > 0 && (
         <>
           <p className="text-sm text-muted-foreground">
             To run an agent with its own runner key, use the command shown when you create the agent
@@ -96,36 +104,157 @@ function Machines({ agents, names }: { agents: Agent[]; names: Map<string, strin
   )
 }
 
-function OrtamSetup({ account }: { account: string }) {
-  const workspace = useQuery(workspaceQuery())
-  if (workspace.isError)
+function OrtamSetup() {
+  const workspaces = useQuery({ ...workspacesQuery(), staleTime: 0 })
+  const workspace = workspaces.data?.workspaces.find((w) => w.id === workspaces.data.active)
+  const connection = useQuery({
+    ...ortamHostQuery(),
+    refetchInterval: (query) => (query.state.data?.host ? 10_000 : false),
+  })
+  if (workspaces.isPending || connection.isPending) return <AgentRowsSkeleton rows={1} />
+  if (
+    workspaces.isError ||
+    !workspace ||
+    connection.isError ||
+    connection.data.workspace_id !== workspace.id
+  )
     return (
       <LoadError
-        title="Couldn’t load Ortam setup."
+        title="Couldn’t load your Ortam host."
         testId="machines-ortam-retry"
-        onRetry={() => void workspace.refetch()}
+        onRetry={() => {
+          void workspaces.refetch()
+          void connection.refetch()
+        }}
       />
     )
-  if (!workspace.data) return null
-  const { id } = workspace.data
-  const server = new URL(API_BASE || window.location.origin, window.location.origin).origin
-  const quote = (id: string) =>
-    /^[a-zA-Z0-9_-]+$/.test(id) ? id : `'${id.replaceAll("'", "'\\''")}'`
+  const { host } = connection.data
+  if (!host && workspace.role !== "editor" && workspace.role !== "owner")
+    return (
+      <p className="text-sm text-muted-foreground">
+        Ask a workspace admin for Creator access to connect an Ortam host.
+      </p>
+    )
   return (
-    <div className="flex flex-col gap-2 text-sm">
-      <h3 className="font-medium">Your Ortam host</h3>
+    <section className="flex flex-col gap-3 text-sm" key={workspace.id}>
+      <h3 className="text-base font-medium wrap-anywhere">
+        {host ? "Your Ortam host in " : "Connect an Ortam host to "}
+        <span data-testid="machines-ortam-workspace">{workspaceDisplayName(workspace)}</span>
+      </h3>
+      {host ? (
+        <ConnectedHost key={host.id} host={host} />
+      ) : (
+        <ConnectHost workspaceId={workspace.id} />
+      )}
+    </section>
+  )
+}
+
+function ConnectHost({ workspaceId }: { workspaceId: string }) {
+  const [input, setInput] = useState("")
+  const code = input.replace(/[\s-]/g, "").toUpperCase()
+  const valid = /^[A-F0-9]{12}$/.test(code)
+  const connect = useApiMutation({
+    mutationFn: () => api.connectOrtamHost(workspaceId, code),
+    invalidate: [ortamHostQuery().queryKey, workspacesQuery().queryKey],
+    errorToast: false,
+  })
+  const server = new URL(API_BASE || window.location.origin, window.location.origin).origin
+  return (
+    <>
       <p className="text-muted-foreground">
-        Run these commands on a trusted host for this workspace. Sign in as yourself and prepare
-        tools once. Keep the last command running for all your Ortam agents.
+        Run this on a Linux machine you trust. It can run all your Ortam agents in this workspace
+        and access their tasks and secrets.
       </p>
       <pre
         data-testid="machines-ortam-command"
         className="rounded-lg bg-secondary px-3.5 py-3 font-mono break-all whitespace-pre-wrap text-foreground"
       >
-        {`derive login --server ${server}
-derive runner prepare --ortam tools
-derive runner host --workspace ${quote(id)} --ortam-from tools --account ${quote(account)} --server ${server}`}
+        {server === "https://derive.to" ? "derive connect" : `derive connect --server ${server}`}
       </pre>
+      <form
+        className="flex flex-col gap-2"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (valid && !connect.isPending) connect.mutate()
+        }}
+      >
+        <label htmlFor="ortam-code">Connection code</label>
+        <div className="flex items-center gap-2">
+          <Input
+            id="ortam-code"
+            data-testid="machines-ortam-code"
+            className="max-w-52 font-mono"
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="ABCD-EF12-3456"
+            value={input}
+            disabled={connect.isPending}
+            onChange={(e) => {
+              setInput(e.target.value)
+              if (connect.error) connect.reset()
+            }}
+          />
+          <Button
+            type="submit"
+            data-testid="machines-ortam-connect"
+            disabled={!valid}
+            loading={connect.isPending}
+          >
+            Connect
+          </Button>
+        </div>
+        <p className="text-muted-foreground">
+          Only enter a code from your own terminal. Never use a code someone sent you.
+        </p>
+        {connect.error && (
+          <p role="alert" className="text-destructive">
+            {connect.error.message}
+          </p>
+        )}
+      </form>
+    </>
+  )
+}
+
+function ConnectedHost({ host }: { host: OrtamHost }) {
+  const [confirming, setConfirming] = useState(false)
+  const disconnect = useApiMutation({
+    mutationFn: () => api.disconnectOrtamHost(host.id),
+    invalidate: [ortamHostQuery().queryKey],
+  })
+  return (
+    <div
+      data-testid="machines-ortam-host"
+      className="flex flex-wrap items-center justify-between gap-3"
+    >
+      <div className="flex min-w-0 flex-col gap-1">
+        <span className="font-medium wrap-anywhere">{host.name}</span>
+        <Machine
+          mark={{
+            on: runnerRecent(host.seen_at),
+            label: host.seen_at ? `Last seen ${when(host.seen_at)}` : "Waiting for first check-in",
+          }}
+        />
+      </div>
+      <Button
+        variant="outline"
+        size="sm"
+        data-testid="machines-ortam-disconnect"
+        loading={disconnect.isPending}
+        onClick={() => setConfirming(true)}
+      >
+        Disconnect
+      </Button>
+      <ConfirmDialog
+        open={confirming}
+        onOpenChange={setConfirming}
+        title={`Disconnect ${host.name}?`}
+        description="This machine will lose access. Your Ortam agents will wait for a host to pick up new tasks."
+        confirmLabel="Disconnect"
+        confirmTestId="machines-ortam-confirm"
+        onConfirm={() => disconnect.mutate()}
+      />
     </div>
   )
 }

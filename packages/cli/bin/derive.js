@@ -972,16 +972,34 @@ if (
   process.exit(1)
 }
 
+if (cmd === "connect") {
+  if ("help" in flags) {
+    console.log(`derive connect [--server URL]
+  Run your Ortam agents on this Linux host. Approve the code in Settings → Machines.
+  This installs a systemd user service and enables lingering so you can log out.`)
+    process.exit(0)
+  }
+  try {
+    const { connect } = await import("../src/connect.js")
+    if (
+      positional.length ||
+      Object.keys(flags).some((key) => !["server", "mock"].includes(key)) ||
+      ("server" in flags && !flags.server)
+    )
+      throw new Error("Usage: derive connect [--server URL]")
+    await connect(flags, openBrowser)
+    process.exit(0)
+  } catch (e) {
+    console.error(`error: ${e.message}`)
+    process.exit(1)
+  }
+}
+
 if (cmd === "runner") {
   const sub = positional.shift()
-  if ("ortam" in flags || "ortam-from" in flags || sub === "prepare" || sub === "host") {
+  if ("ortam" in flags || "ortam-from" in flags) {
     try {
-      const { host, prepare, runOnOrtam } = await import("../src/ortam.js")
-      if (sub === "host") await host(flags)
-      if (sub === "prepare" && !("ortam-from" in flags)) {
-        await prepare(flags.ortam)
-        process.exit(0)
-      }
+      const { runOnOrtam } = await import("../src/ortam.js")
       if (
         !["serve", "once"].includes(sub) ||
         "ortam" in flags === "ortam-from" in flags ||
@@ -1000,8 +1018,7 @@ if (cmd === "runner") {
     (positional[0] ?? flags.token ?? process.env.DERIVE_TOKEN ?? "").startsWith("dkjob_")
   if (!(oneJob || sub === "serve" || sub === "once")) {
     console.error(`usage:
-  derive runner host --workspace <name> --ortam-from <computer>   serve your Ortam agents
-  derive runner prepare --ortam <name>   prepare a clean computer for copying
+  derive connect [--server URL]           run your Ortam agents on this Linux host
   derive runner serve --agent <id> [--ortam-from <name> | --ortam <name@id>] [--server url] (key in DERIVE_TOKEN or --token-file f) [--cwd dir] [--model m] [--mock]
                       [--no-local-login]  (require the agent's stored model account)
                       work an agent's jobs on this machine (the command an agent's page shows)
@@ -2144,6 +2161,7 @@ if (cmd !== "publish") {
   derive show <task>                       where it runs, its repository, branch, PR, activity
   derive forward <task> <port>[:<local>]   open a session's dev server on localhost
   derive stop <task>                       stop a task and retire its machine
+  derive connect [--server URL]           run your Ortam agents on this Linux host
   derive runner serve|once --agent <id>    work an agent's jobs on this machine (\`derive runner\` for flags)
   derive runner run <dkjob_ token>         run one job a Derive machine was handed, then exit
   derive scan [--since 30d]                scan local logs for artifact and Skill activity

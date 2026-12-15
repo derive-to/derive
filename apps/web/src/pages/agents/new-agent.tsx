@@ -14,6 +14,7 @@ import {
   agentRuntimeQuery,
   agentsQuery,
   artifactQuery,
+  ortamHostQuery,
   pageAsksQuery,
   workspaceQuery,
 } from "@/lib/queries"
@@ -98,6 +99,7 @@ export function NewAgent() {
   const [target, setTarget] = useState<Agent["machine"] | "ortam">("owner")
   const cloud = target === "derive"
   const ortam = target === "ortam"
+  const host = useQuery({ ...ortamHostQuery(), enabled: ortam, refetchOnWindowFocus: true })
   const requiresAccount = cloud || ortam
   const [account, setAccount] = useState("")
   const [runner, setRunner] = useState<string | null>(null)
@@ -126,7 +128,10 @@ export function NewAgent() {
   const provider = (chosen?.provider ?? selected) === "codex" ? "codex" : "claude-code"
   const duplicate =
     !created.current && agents.data?.some((a) => a.name.toLowerCase() === name.trim().toLowerCase())
+  const changedWorkspace =
+    host.data && workspace.data && host.data.workspace_id !== workspace.data.id
   const ready =
+    (!ortam || !changedWorkspace) &&
     (!cloud || runtime.data?.enabled) &&
     !agents.isPending &&
     !accounts.isPending &&
@@ -398,11 +403,34 @@ export function NewAgent() {
                   />
                   Run in an Ortam computer
                 </label>
-                <p className="text-muted-foreground">
-                  {ortam
-                    ? "Choose a saved model account. One host runs your agents, each on its own computer. You, workspace owners and people you invite can ask it to work."
-                    : "After creation, run the command on your machine. Tasks wait until the runner starts."}
-                </p>
+                {ortam && changedWorkspace ? (
+                  <p role="alert">Your workspace changed. Reload before creating an agent.</p>
+                ) : ortam ? (
+                  <p data-testid="new-agent-host" className="text-muted-foreground wrap-anywhere">
+                    {host.data?.host
+                      ? `This agent will run on ${host.data.host.name} in its own computer. `
+                      : host.data
+                        ? "You can create this agent now. Tasks wait until you connect a Linux host. "
+                        : null}
+                    Choose a saved model account. You, workspace owners and people you invite can
+                    ask it to work.{" "}
+                    <Link
+                      to="/settings/$section"
+                      params={{ section: "machines" }}
+                      target="_blank"
+                      rel="noopener"
+                      data-testid="new-agent-host-settings"
+                      className="underline"
+                    >
+                      {host.data?.host ? "Manage host" : "Connect an Ortam host"}
+                    </Link>
+                  </p>
+                ) : (
+                  <p className="text-muted-foreground">
+                    After creation, run the command on your machine. Tasks wait until the runner
+                    starts.
+                  </p>
+                )}
               </>
             )}
             {!ortam && runtime.data && !runtime.data.enabled && (

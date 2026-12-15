@@ -78,7 +78,7 @@ The runner polls for the agent's jobs, does each one in `--cwd` (default: the cu
 with the agent's instructions and model account, and reports the result. It renews a long job's
 claim as it works and drops an answer whose claim moved to another runner.
 
-For [Ortam](https://docs.derive.to/agents/run/#run-an-owner-agent-on-ortam), use the setup in **Settings → Machines**. Run `derive login` and `derive runner prepare --ortam tools` once. Leave `derive runner host --workspace Lab --ortam-from tools` running with your workspace in place of Lab. Each Ortam agent you create gets its own persistent computer and wakes for work.
+For [Ortam](https://docs.derive.to/agents/run/#run-an-owner-agent-on-ortam), run `derive connect` on a Linux host with Ortam and systemd. For a self-hosted server, add `--server URL`. Open **Settings → Machines** in the workspace where you create agents and enter the code shown in your terminal. Derive prepares a clean computer and starts the `derive-ortam.service` user service. It enables lingering so you can log out. Each agent gets a persistent computer that wakes for work. Disconnect in **Settings → Machines**. Run `derive connect` again to reconnect.
 
 A task asked with a repository (`derive run <agent> "…" --repo owner/name[@ref]`) checks it out
 with a short-lived token from the agent's GitHub connection. On a box shared by many tasks, one

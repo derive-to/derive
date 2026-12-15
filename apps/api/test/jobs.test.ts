@@ -8,7 +8,6 @@ import { join } from "node:path"
 import { promisify } from "node:util"
 import { jobOriginOf, newId } from "@derive/core"
 import { sessionApi, sessionCommand } from "@derive-to/cli/sessions"
-import Database from "better-sqlite3"
 import { describe, expect, it, vi } from "vitest"
 import {
   JobClient,
@@ -201,16 +200,44 @@ describe("jobs: ask, pull, report", () => {
     })
     const other = teammate("u_ed", "host_ed", "derive:publish")
     const reader = teammate("u_o", "host_read", "derive:read")
-    const db = new Database(join(dir, `${name}.db`))
-    db.exec(`
-      CREATE TABLE "oauthConsent" (clientId TEXT, userId TEXT, scopes TEXT, updatedAt TEXT);
-      INSERT INTO "oauthConsent" VALUES ('cli','u_o','["derive:publish"]',CURRENT_TIMESTAMP),
-        ('cli','u_ed','["derive:publish"]',CURRENT_TIMESTAMP);
-    `)
-    db.close()
     const human = as("owner@x.test")
     const login = (value: string) => ({ ...bearer(value), "x-derive-workspace": "default" })
-    const host = login(token)
+    const start = async () => {
+      const res = await app.request("/v1/ortam/connect", jsonAs({}, { name: "test-server" }))
+      expect(res.status).toBe(201)
+      return (await res.json()) as { token: string; code: string }
+    }
+    const approve = (
+      code: string,
+      headers: Record<string, string> = human,
+      workspace_id = "default",
+    ) => app.request("/v1/ortam/host", jsonAs(headers, { code, workspace_id }))
+    const status = async () => (await app.request("/v1/ortam/host", { headers: human })).json()
+    const disconnect = (id: string) =>
+      app.request(`/v1/ortam/host/${id}`, { headers: human, method: "DELETE" })
+    const request = await start()
+    const host = bearer(request.token)
+    const pairing = () => app.request("/v1/ortam/connect", { headers: host })
+    expect(await (await pairing()).json()).toEqual({ state: "pending" })
+    expect((await app.request("/v1/ortam/agents", { headers: host })).status).toBe(403)
+    expect(await status()).toEqual({ workspace_id: "default", host: null })
+    expect((await approve(request.code, login(token))).ok).toBe(false)
+    expect((await approve(request.code, human, "other")).ok).toBe(false)
+    const approvals = await Promise.all([approve(request.code), approve(request.code)])
+    expect(approvals.map((r) => r.status).sort()).toEqual([200, 409])
+    const linked = (await status()) as { host: { id: string } }
+    expect(linked).toEqual({
+      workspace_id: "default",
+      host: { id: expect.any(String), name: "test-server", seen_at: null },
+    })
+    expect(await (await pairing()).json()).toMatchObject({
+      state: "connected",
+      id: linked.host.id,
+      workspace_id: "default",
+      creator_id: "u_o",
+    })
+    expect((await approve((await start()).code)).status).toBe(409)
+    expect((await app.request("/v1/agents", { headers: host })).ok).toBe(false)
     const account = await meta.createAccount({
       id: newId("acct"),
       org_id: "default",
@@ -225,7 +252,8 @@ describe("jobs: ask, pull, report", () => {
     expect((await create({ ...input, account_id: "missing" })).status).toBe(400)
     expect((await create({ ...input, provider: "codex" })).status).toBe(400)
     expect((await create({ ...input, machine: "derive" })).status).toBe(400)
-    expect((await app.request("/v1/agents", jsonAs(host, input))).status).toBe(403)
+    expect((await app.request("/v1/agents", jsonAs(login(token), input))).status).toBe(403)
+    expect((await app.request("/v1/agents", jsonAs(host, input))).ok).toBe(false)
     const ordinary = (await (await create({ name: "Ordinary" })).json()) as {
       id: string
       token: string
@@ -271,11 +299,16 @@ describe("jobs: ask, pull, report", () => {
     expect((await askAsEditor(agent.id)).status).toBe(404)
     const roster = (headers: Record<string, string>) => app.request("/v1/ortam/agents", { headers })
     const pin = (digit: string) => `derive-${agent.id}@${digit.repeat(32)}`
+    const pullPath = `/v1/ortam/agents/${agent.id}/pull`
+    expect(
+      (await app.request(`${path}/pull`, jsonAs(login(token), { computer: pin("a") }))).ok,
+    ).toBe(false)
     const claim = (headers: Record<string, string>, computer?: string) =>
-      app.request(`${path}/pull`, jsonAs(headers, { computer, limit: 1 }))
+      app.request(pullPath, jsonAs(headers, { computer, limit: 1 }))
     for (const headers of [
       human,
       bearer(token),
+      login(token),
       login(reader),
       login(ordinary.token),
       { ...host, "x-derive-workspace": "other" },
@@ -283,17 +316,21 @@ describe("jobs: ask, pull, report", () => {
       expect((await roster(headers)).status).toBe(403)
       expect((await claim(headers, pin("a"))).ok).toBe(false)
     }
-    expect(await (await roster(login(other))).json()).toEqual({ agents: [] })
+    expect((await roster(login(other))).status).toBe(403)
     expect((await claim(login(other), pin("a"))).status).toBe(403)
     expect((await claim(host)).status).toBe(409)
     expect((await claim(host, `derive-${agent.id}`)).status).toBe(400)
     expect(
-      (await app.request(`${path}/pull`, jsonAs(host, { computer: pin("a"), limit: 2 }))).status,
+      (await app.request(pullPath, jsonAs(host, { computer: pin("a"), limit: 2 }))).status,
     ).toBe(400)
     expect((await claim(host, `derive-${ordinary.id}@${"a".repeat(32)}`)).status).toBe(409)
     expect(
-      (await app.request(`/v1/agents/${ordinary.id}/pull`, jsonAs(host, { computer: pin("a") })))
-        .status,
+      (
+        await app.request(
+          `/v1/ortam/agents/${ordinary.id}/pull`,
+          jsonAs(host, { computer: pin("a") }),
+        )
+      ).status,
     ).toBe(403)
     expect(await (await roster(host)).json()).toEqual({
       agents: [{ id: agent.id, computer: null }],
@@ -317,13 +354,15 @@ describe("jobs: ask, pull, report", () => {
     expect(
       (await report(app, job.job_token, job.id, { ...progress, status: "succeeded" })).status,
     ).toBe(200)
-    expect(await (await app.request(`/v1/jobs/${job.id}`, { headers: host })).json()).toMatchObject(
-      { status: "succeeded", started_at: job.started_at, agent_id: agent.id },
-    )
-    await meta.setOAuthClientWorkspaces("u_o", "cli", ["other"])
-    expect((await roster(host)).status).toBe(403)
-    expect((await claim(host, computer)).status).toBe(403)
-    await meta.setOAuthClientWorkspaces("u_o", "cli", ["default"])
+    const receipt = () => app.request(`/v1/ortam/jobs/${job.id}`, { headers: host })
+    expect((await app.request(`/v1/jobs/${job.id}`, { headers: host })).ok).toBe(false)
+    expect(await (await receipt()).json()).toEqual({
+      status: "succeeded",
+      started_at: job.started_at,
+      agent_id: agent.id,
+      id: job.id,
+    })
+    expect(await status()).toMatchObject({ host: { seen_at: expect.any(String) } })
     const seat = await meta.getMembership("default", "u_o")
     if (!seat) throw new Error("no seat")
     await meta.setMembership({ ...seat, role: "viewer" })
@@ -331,17 +370,19 @@ describe("jobs: ask, pull, report", () => {
     expect((await claim(host, computer)).status).toBe(403)
     await meta.setMembership(seat)
     expect((await roster(host)).status).toBe(200)
-    const consent = new Database(join(dir, `${name}.db`))
-    const scopes = consent.prepare(`UPDATE "oauthConsent" SET scopes = ? WHERE userId = 'u_o'`)
-    scopes.run('["derive:read"]')
+    expect((await disconnect(linked.host.id)).ok).toBe(true)
     expect((await roster(host)).status).toBe(403)
     expect((await claim(host, computer)).status).toBe(403)
-    scopes.run('["derive:publish"]')
-    consent.close()
-    expect((await roster(host)).status).toBe(200)
+    expect((await receipt()).status).toBe(403)
+    expect((await pairing()).status).toBe(403)
+    expect((await approve(request.code)).ok).toBe(false)
+    const fresh = await start()
+    expect((await approve(fresh.code)).ok).toBe(true)
+    expect((await disconnect(linked.host.id)).ok).toBe(false)
+    expect((await roster(bearer(fresh.token))).status).toBe(200)
     await meta.removeMembership("default", "u_o")
-    expect((await roster(host)).status).toBe(403)
-    expect((await claim(host, computer)).status).toBe(403)
+    expect((await roster(bearer(fresh.token))).status).toBe(403)
+    expect((await claim(bearer(fresh.token), computer)).status).toBe(403)
   })
 
   it("pins the first owner computer and hands it only a single live claim", async () => {

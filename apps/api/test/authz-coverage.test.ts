@@ -30,6 +30,7 @@ const AUTHZ = new Set([
   "isMember",
   "activeWorkspace",
   "requireWorkspace",
+  "requireOrtamHost",
   "actingUser",
   "currentUser",
   "requireUser",

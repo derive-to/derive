@@ -193,21 +193,19 @@ by the creator.
 
 ### Run an owner agent on Ortam
 
-Give two agents the same task and let them try different approaches. Each gets a Linux computer with its own files. Open either computer to see the work or take over.
+Connect a Linux server once. Each Ortam agent you create in that workspace gets its own persistent computer. You can close the terminal after setup.
 
-In **New agent**, select **Your machine**, check **Run in an Ortam computer** and choose a saved model account. By default, you, workspace owners and people you invite can ask the agent to work. Tasks wait while your host is offline.
-
-On a trusted host with [Ortam](https://ortam.dev/) 0.19.0 and Derive CLI 0.8.14, copy your commands from **Settings → Machines**. Both versions are release candidates. For example, with one account on derive.to and a workspace named Lab, run
+Use a trusted Linux server with [Ortam 0.19.0](https://github.com/mertozgun/nano-ortam/releases/tag/v0.19.0), a Debian base image, Derive CLI 0.9.0 and systemd user services. Run this as the user who runs Ortam.
 
 ```bash
-derive login
-derive runner prepare --ortam tools
-derive runner host --workspace Lab --ortam-from tools
+derive connect
 ```
 
-Sign in as the agent creator. Prepare a fresh computer once. This installs Git, Node, Derive, Claude Code and Codex, then stops the computer. Keep it free of logins and personal files. Every copy inherits internet access and 4 GiB of RAM.
+Open **Settings → Machines** in the workspace you want. Enter the code from your terminal and click **Connect**. The code expires after ten minutes. Only approve a server you control. It can run your agents and access their work.
 
-Keep the last command running. It creates a stopped copy for each of your Ortam agents in this workspace. The first task starts it. Each later task wakes the same computer if needed. No agent keys to copy. To reconnect, run just the last command again.
+The CLI prepares a clean computer with Git, Node, Derive, Claude Code and Codex. It starts a background service called `derive-ortam.service` and enables it to run after logout. You can pair the server before creating any agents. For self-hosted Derive, use `derive connect --server https://derive.example.com` with an address both the host and its guests can reach.
+
+In **New agent**, select **Your machine**, check **Run in an Ortam computer** and choose a saved model account. The host gives it a stopped copy with internet access and 4 GiB of RAM. Its first task starts it. Later tasks wake the same computer when needed. By default, you, workspace owners and people you invite can ask it to work.
 
 Ask one agent to write `hello.txt` without selecting a repository. In its **Settings**, copy the computer's full `NAME@ID`. From the host, run
 
@@ -219,7 +217,11 @@ ortam exec NAME@ID
 
 Closing your shell leaves the computer running. To release memory, pause the agent, wait for work to finish, run `ortam suspend NAME@ID`, then resume the agent in Derive. Nothing suspends it automatically.
 
-**Interruptions.** If the host loses contact after copying, restart it. It keeps the copy ID until Derive confirms it. If even the copy ID was lost, the host refuses to guess from a name. Inspect the copy, verify its origin and follow the host's recovery message only if you're sure it's the right one. If a task has no confirmed result, check the task and files before retrying. An external action may have succeeded.
+**Disconnecting.** In **Settings → Machines**, choose **Disconnect** to stop new work. This leaves existing computers intact. A task already running may finish. To reconnect, run `derive connect` on a host with access to the same Ortam storage and approve it in the same workspace.
+
+**Interruptions.** If setup stops, run `derive connect` again. If it reports a tools computer without a confirmed ID, use `ortam inspect NAME --live`. Only if you can verify it was the unfinished installation, stop and delete that exact `NAME@ID`, then rerun setup.
+
+The host keeps each computer ID until Derive confirms it. If even the copy ID was lost, the host refuses to guess from a name. Inspect the copy, verify its origin and follow the host's recovery message only if you're sure it's the right one. If a task has no confirmed result, check the task and files before retrying. An external action may have succeeded.
 
 Use this for trusted work. Anyone you invite can direct the agent. Files, tools and background processes can outlive a task. Deleting the agent doesn't delete its computer. A replacement with the same name won't reconnect. Existing agents with individual keys still use `runner serve`. Interactive `derive code` sessions require a Derive machine.
 

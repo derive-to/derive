@@ -65,7 +65,15 @@ import type {
 } from "@derive/core"
 import { schemaChecks } from "derive-dashboards/core"
 import { foldFunctionSql } from "derive-dashboards/core/engine"
-import { getTableConfig, index, integer, pgTable, text, uniqueIndex } from "drizzle-orm/pg-core"
+import {
+  foreignKey,
+  getTableConfig,
+  index,
+  integer,
+  pgTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/pg-core"
 import { generateDdl, PERF_INDEXES, placeholderTables } from "./ddl"
 
 // Postgres drizzle schema — the query source of truth, dialect-paired with the
@@ -654,6 +662,28 @@ export const agentMember = pgTable(
     created_at: text("created_at").notNull().$defaultFn(isoNow),
   },
   (t) => [uniqueIndex("agent_member_pair").on(t.agent_id, t.user_id)],
+)
+
+export const ortamHost = pgTable(
+  "ortam_host",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    token_hash: text("token_hash").notNull().unique(),
+    code_hash: text("code_hash").unique(),
+    expires_at: text("expires_at"),
+    org_id: text("org_id"),
+    user_id: text("user_id"),
+    seen_at: text("seen_at"),
+  },
+  (t) => [
+    uniqueIndex("ortam_host_member").on(t.org_id, t.user_id),
+    index("ortam_host_expiry").on(t.expires_at),
+    foreignKey({
+      columns: [t.org_id, t.user_id],
+      foreignColumns: [membership.org_id, membership.user_id],
+    }).onDelete("cascade"),
+  ],
 )
 
 // ---- The agent model (core agent-model.ts) ------------------------------------------------
@@ -1509,6 +1539,7 @@ export const PG_SCHEMA = {
   agent,
   agentArtifactPin,
   agentMember,
+  ortamHost,
   job,
   jobMessage,
   jobCommand,

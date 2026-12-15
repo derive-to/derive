@@ -16,7 +16,7 @@ case $(uname -m) in
 esac
 curl -fsS "https://nodejs.org/dist/v24.20.0/node-v24.20.0-linux-$arch.tar.xz" -o "$cache/node.tar.xz"
 printf '%s  %s\n' "$digest" "$cache/node.tar.xz" | sha256sum -c -
-mkdir runtime
+mkdir -p runtime
 tar -xJf "$cache/node.tar.xz" --strip-components=1 -C runtime
 export PATH="$PWD/runtime/bin:$PATH" npm_config_cache="$cache" npm_config_fund=false npm_config_audit=false
 npm install --prefix "$PWD/cli" --omit=dev --ignore-scripts

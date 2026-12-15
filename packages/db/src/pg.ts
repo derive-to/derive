@@ -315,6 +315,7 @@ const _schemaShapes: Shapes<typeof schema, import("./parity").PgExecutionTables>
   agent: true,
   agentArtifactPin: true,
   agentMember: true,
+  ortamHost: true,
   agentMention: true,
   artifactScanEvent: true,
   artifactScanCoverage: true,
@@ -596,6 +597,23 @@ export class PgMetaStore implements MetaStore {
     async (statement) => (await this.db.execute(statement)).rows,
     machineFilters,
   )
+  createOrtamHost = this.agentModel.createOrtamHost
+  findOrtamHost = this.agentModel.findOrtamHost
+  getOrtamHost = this.agentModel.getOrtamHost
+  revokeOrtamHost = this.agentModel.revokeOrtamHost
+  touchOrtamHost = this.agentModel.touchOrtamHost
+  approveOrtamHost: MetaStore["approveOrtamHost"] = (codeHash, orgId, userId, now) =>
+    this.db.transaction(async (tx) => {
+      const member = await tx.execute(sql`SELECT id FROM membership
+        WHERE org_id = ${orgId} AND user_id = ${userId} FOR UPDATE`)
+      if (!member.rows.length) return null
+      return agentModelRepos(async (q) => (await tx.execute(q)).rows).approveOrtamHost(
+        codeHash,
+        orgId,
+        userId,
+        now,
+      )
+    })
   listAgentArtifactPins = this.agentModel.listAgentArtifactPins
   setAgentArtifactPin = this.agentModel.setAgentArtifactPin
   listAgentMembers = this.agentModel.listAgentMembers
