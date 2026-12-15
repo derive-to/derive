@@ -34,6 +34,18 @@ export interface NewOrtamHost {
   expires_at: string
 }
 
+/** A computer to provision or pull (cron null), or a schedule to check against its last run. */
+export type OrtamWork = { id: string; computer: string | null } & (
+  | { cron: null }
+  | {
+      cron: string
+      tz: string | null
+      created_at: string
+      scheduled_for: string | null
+      status: JobStatus | null
+    }
+)
+
 export type JobKind = "ask" | "scheduled" | "graph" | "node"
 export type JobStatus =
   | "queued"
@@ -482,6 +494,7 @@ export interface AgentModelStore<Agent = unknown> {
   ): Promise<OrtamHost | null>
   revokeOrtamHost(id: string, orgId: string, userId: string): Promise<boolean>
   touchOrtamHost(id: string, now: string): Promise<void>
+  listOrtamWork(orgId: string, userId: string, now: string, writesOn: boolean): Promise<OrtamWork[]>
 
   /** The people an agent is shared with. Its creator holds it without a row. */
   listAgentMembers(agentId: string, orgId: string): Promise<AgentMemberRecord[]>

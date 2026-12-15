@@ -167,7 +167,7 @@ import {
   sql,
 } from "drizzle-orm"
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core"
-import { agentModelRepos, skillJobUsage } from "./agent-model-repos"
+import { agentModelRepos, runnerSeenAt, skillJobUsage } from "./agent-model-repos"
 import {
   DYNAMIC_STATE_PREFIX,
   dynamicRecord,
@@ -4104,7 +4104,11 @@ export function makeRepos(db: SqliteDb) {
       .returning()
       .get()) as AgentRecord | undefined) ?? null
   const listAgents = async (orgId: string): Promise<AgentRecord[]> =>
-    db.select().from(agent).where(eq(agent.org_id, orgId)).all()
+    db
+      .select({ ...getTableColumns(agent), seen_at: runnerSeenAt })
+      .from(agent)
+      .where(eq(agent.org_id, orgId))
+      .all()
   const recordArtifactScanEvent = async (
     event: NewArtifactScanEvent,
   ): Promise<ArtifactScanEventRecord> => {
@@ -4528,7 +4532,11 @@ export function makeRepos(db: SqliteDb) {
   const getAgentByToken = async (token: string): Promise<AgentRecord | null> =>
     (await db.select().from(agent).where(eq(agent.token, token)).get()) ?? null
   const getAgent = async (id: string): Promise<AgentRecord | null> =>
-    (await db.select().from(agent).where(eq(agent.id, id)).get()) ?? null
+    (await db
+      .select({ ...getTableColumns(agent), seen_at: runnerSeenAt })
+      .from(agent)
+      .where(eq(agent.id, id))
+      .get()) ?? null
   // Introspect a Better Auth oidc-provider access token (its own tables, same DB).
   // Quoted camelCase identifiers resolve on better-sqlite3 + D1; the token is bound,
   // not interpolated. Joined to the app row for the granting client's display name.

@@ -346,7 +346,7 @@ describe("jobs: ask, pull, report", () => {
     const job = jobs[0]
     if (!job) throw new Error("no job")
     const computer = pin(responses[0]?.ok ? "a" : "b")
-    expect(await (await roster(host)).json()).toEqual({ agents: [{ id: agent.id, computer }] })
+    expect(await (await roster(host)).json()).toEqual({ agents: [] })
     expect(await (await claim(host, computer)).json()).toEqual({ jobs: [] })
     const progress = { started_at: job.started_at, status: "progress" }
     expect((await app.request(`/v1/jobs/${job.id}/report`, jsonAs(host, progress))).ok).toBe(false)
@@ -363,6 +363,9 @@ describe("jobs: ask, pull, report", () => {
       id: job.id,
     })
     expect(await status()).toMatchObject({ host: { seen_at: expect.any(String) } })
+    expect(await (await roster(host)).json()).toEqual({ agents: [] })
+    expect((await ask(app, "owner@x.test", agent.id, "next")).status).toBe(201)
+    expect(await (await roster(host)).json()).toEqual({ agents: [{ id: agent.id, computer }] })
     const seat = await meta.getMembership("default", "u_o")
     if (!seat) throw new Error("no seat")
     await meta.setMembership({ ...seat, role: "viewer" })
@@ -383,6 +386,67 @@ describe("jobs: ask, pull, report", () => {
     await meta.removeMembership("default", "u_o")
     expect((await roster(bearer(fresh.token))).status).toBe(403)
     expect((await claim(bearer(fresh.token), computer)).status).toBe(403)
+  })
+
+  it("keeps an idle Ortam agent online and wakes it once per schedule window without a deployment tick", async () => {
+    const { app, meta } = await setup("jobs-ortam-schedule")
+    const human = as(owner.email)
+    const pairing = await app.request("/v1/ortam/connect", jsonAs({}, { name: "test-server" }))
+    const { token, code } = (await pairing.json()) as { token: string; code: string }
+    const approval = await app.request(
+      "/v1/ortam/host",
+      jsonAs(human, { code, workspace_id: "default" }),
+    )
+    expect(approval.status).toBe(200)
+    const headers = bearer(token)
+    const roster = async () => (await app.request("/v1/ortam/agents", { headers })).json()
+    const account = await meta.createAccount({
+      id: newId("acct"),
+      org_id: "default",
+      user_id: owner.id,
+      provider: "claude",
+      kind: "api_key",
+      secret_enc: encryptSecret("test-model", "test-encryption-key"),
+    })
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(new Date("2026-10-01T08:30:00Z"))
+      const { id } = await createAgent(app, {
+        ortam_host: true,
+        account_id: account.id,
+        schedule: { cron: "0 9 * * *", tz: "UTC", instruction: "Morning report" },
+      })
+      const computer = `derive-${id}@${"a".repeat(32)}`
+      const claim = () => app.request(`/v1/ortam/agents/${id}/pull`, jsonAs(headers, { computer }))
+      expect(await roster()).toEqual({ agents: [{ id, computer: null }] })
+      expect(await (await claim()).json()).toEqual({ jobs: [] })
+      vi.setSystemTime(new Date("2026-10-01T08:59:00Z"))
+      expect(await roster()).toEqual({ agents: [] })
+      const detail = await app.request(`/v1/agents/${id}`, { headers: human })
+      expect(await detail.json()).toMatchObject({ seen_at: new Date().toISOString() })
+      vi.setSystemTime(new Date("2026-10-01T09:00:00Z"))
+      expect(await roster()).toEqual({ agents: [{ id, computer }] })
+      expect(await meta.listJobs({ orgId: "default", agentId: id })).toEqual([])
+      const { jobs } = (await (await claim()).json()) as {
+        jobs: { id: string; started_at: string; job_token: string }[]
+      }
+      const job = jobs[0]
+      if (!job) throw new Error("Missing scheduled job")
+      expect(await meta.getJob(job.id)).toMatchObject({
+        kind: "scheduled",
+        instruction: "Morning report",
+      })
+      const result = await report(app, job.job_token, job.id, {
+        started_at: job.started_at,
+        status: "succeeded",
+      })
+      expect(result.status).toBe(200)
+      expect(await roster()).toEqual({ agents: [] })
+      vi.setSystemTime(new Date("2026-10-02T09:00:00Z"))
+      expect(await roster()).toEqual({ agents: [{ id, computer }] })
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("pins the first owner computer and hands it only a single live claim", async () => {
