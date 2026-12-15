@@ -185,9 +185,9 @@ by the creator.
 
 ### Run an owner agent on Ortam
 
-Connect a Linux server once. Each Ortam agent you create in that workspace gets its own persistent computer. You can close the terminal after setup.
+Connect a Linux server once. Each Ortam agent you create in that workspace gets its own persistent computer. Other workspace members connect their own hosts. You can close the terminal after setup.
 
-Use a trusted Linux server with [Ortam 0.19.0](https://github.com/mertozgun/nano-ortam/releases/tag/v0.19.0), a Debian base image, Derive CLI 0.9.0 and systemd user services. Run this as the user who runs Ortam.
+Use a trusted Linux server with [Ortam](https://github.com/mertozgun/nano-ortam/releases) 0.21 or later, a Debian base image, Derive CLI 0.11 or later and systemd user services. Run this as the user who runs Ortam.
 
 ```bash
 derive connect
@@ -211,9 +211,15 @@ Closing your shell leaves the computer running. To release memory, pause the age
 
 **Disconnecting.** In **Settings → Machines**, choose **Disconnect** to stop new work. This leaves existing computers intact. A task already running may finish. To reconnect, run `derive connect` on a host with access to the same Ortam storage and approve it in the same workspace.
 
-**Interruptions.** If setup stops, run `derive connect` again. If it reports a tools computer without a confirmed ID, use `ortam inspect NAME --live`. Only if you can verify it was the unfinished installation, stop and delete that exact `NAME@ID`, then rerun setup.
+The connector calls the Ortam API locally. You don’t need an HTTP listener or an API token.
 
-The host keeps each computer ID until Derive confirms it. If even the copy ID was lost, the host refuses to guess from a name. Inspect the copy, verify its origin and follow the host's recovery message only if you're sure it's the right one. If a task has no confirmed result, check the task and files before retrying. An external action may have succeeded.
+Finish any pending agent setup with CLI 0.9 before upgrading. The new host cannot recover a copy made without a request key.
+
+**If host installation stops**, run `derive connect` again. If it reports a tools computer without a confirmed ID, use `ortam inspect NAME --live`. Only if you can verify it was the unfinished installation, stop and delete that exact `NAME@ID`, then rerun setup.
+
+**If agent enrollment stops**, let the host retry. If necessary, restart it with `systemctl --user restart derive-ortam.service`. Keep the original host configuration and storage. Ortam can recover the copy ID even if the tools computer disappeared. Running `derive connect` again can create a different tools computer or reject a replacement. A different source ID, a conflicting copy or a retired name blocks recovery.
+
+If a task has no confirmed result, check the task and files before retrying. An external action may have succeeded.
 
 Use this for trusted work. Anyone you invite can direct the agent. Files, tools and background processes can outlive a task. Deleting the agent doesn't delete its computer. A replacement with the same name won't reconnect. Existing agents with individual keys still use `runner serve`. Interactive `derive code` sessions require **boat.dev**.
 

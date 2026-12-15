@@ -27,7 +27,7 @@ import { commandJob, commandKey, JobCommandError } from "./job-command"
 import { canAskAgent, canSteerJob, type JobDeps } from "./job-policy"
 import { leaseUntilFor, RUN_MAX_ATTEMPTS } from "./run-lifecycle"
 import { runtimeFailureReason } from "./runtime-diagnostics"
-import { previousOccurrence } from "./schedule"
+import { needsScheduledJob, scheduleWindows } from "./schedule"
 
 // THE JOB LIFECYCLE. Every unit of agent work is a job: someone asked, a trigger fired, or a
 // graph job opened one of its nodes. One table, one state machine:
@@ -920,20 +920,11 @@ export const materializeTriggers = async (
   const writesOn = new Map<string, boolean>()
   const overBudget = new Map<string, boolean>()
   const agents = new Map<string, AgentRecord | null>()
+  const scheduleWindow = scheduleWindows(now)
   let created = 0
   for (const t of triggers) {
-    if (!t.cron) continue
-    const due = previousOccurrence(t.cron, t.tz ?? undefined, now)
-    if (!due) continue
-    const window = due.toISOString()
-    // Only windows that opened after the trigger existed: a new daily schedule does not fire for
-    // this morning just because it was saved this afternoon.
-    if (window < t.created_at) continue
-    const last = await meta.latestJobForTrigger(t.id)
-    if (last?.scheduled_for && last.scheduled_for >= window) continue
-    // One waiting run per schedule: while the last one is still queued (its runner is offline),
-    // later windows fold into it instead of piling up to replay all at once.
-    if (last?.status === "queued") continue
+    const window = scheduleWindow(t)
+    if (!window || !needsScheduledJob(window, await meta.latestJobForTrigger(t.id))) continue
     if (!writesOn.has(t.org_id)) writesOn.set(t.org_id, !(await agentWritesOff(meta, t.org_id)))
     if (!writesOn.get(t.org_id)) continue
     if (!agents.has(t.agent_id)) agents.set(t.agent_id, await meta.getAgent(t.agent_id))

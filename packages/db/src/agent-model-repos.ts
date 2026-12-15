@@ -12,6 +12,7 @@ import type {
   JobRecord,
   JobStatus,
   OrtamHost,
+  OrtamWork,
   SkillUsageBucket,
   TriggerPatch,
   TriggerRecord,
@@ -29,6 +30,21 @@ import { type SQL, sql } from "drizzle-orm"
 type Exec = (statement: SQL) => Promise<unknown[]>
 
 const HOST_FIELDS = sql`id, name, org_id, user_id, seen_at`
+
+const ownerQueue = (
+  now: string | SQL,
+  filter: SQL = sql``,
+) => sql`status = 'queued' AND attended = 0 AND kind <> 'graph'
+    AND (scheduled_for IS NULL OR scheduled_for <= ${now})
+    AND (machine_phase IS NULL OR machine_phase = 'released') ${filter}`
+
+export const runnerSeenAt = sql<string | null>`CASE
+  WHEN agent.ortam_host = 1 AND agent.computer IS NOT NULL THEN
+    coalesce((SELECT h.seen_at FROM ortam_host h
+      WHERE h.org_id = agent.org_id AND h.user_id = agent.created_by
+        AND (agent.seen_at IS NULL OR h.seen_at > agent.seen_at)
+        AND NOT EXISTS (SELECT 1 FROM job WHERE agent_id = agent.id AND ${ownerQueue(sql`h.seen_at`)})), agent.seen_at)
+  ELSE agent.seen_at END`
 
 const OPEN: readonly JobStatus[] = ["queued", "running", "needs_you"]
 
@@ -139,6 +155,9 @@ export function agentModelRepos(
   const first = async <T>(statement: SQL): Promise<T | null> =>
     (await rows<T>(statement))[0] ?? null
 
+  const computerFree = (agentId: SQL | string) => sql`NOT EXISTS (
+    SELECT 1 FROM job WHERE agent_id = ${agentId} AND status = 'running' AND kind <> 'graph')`
+
   const getJob = (id: string) => first<JobRecord>(sql`SELECT * FROM job WHERE id = ${id}`)
 
   return {
@@ -177,6 +196,35 @@ export function agentModelRepos(
       await execute(sql`
         UPDATE ortam_host SET seen_at = ${now} WHERE id = ${id} AND org_id IS NOT NULL
           AND (seen_at IS NULL OR seen_at <= ${before}) RETURNING id`)
+    },
+
+    listOrtamWork(orgId, userId, now, writesOn) {
+      return rows<OrtamWork>(sql`
+        WITH candidates AS (
+          SELECT a.id, a.computer, a.org_id
+          FROM agent a
+          WHERE a.org_id = ${orgId} AND a.created_by = ${userId}
+            AND a.ortam_host = 1 AND a.machine = 'owner'
+            AND (a.computer IS NULL OR (
+              ${writesOn ? 1 : 0} = 1 AND a.paused_at IS NULL AND ${computerFree(sql`a.id`)}
+            ))
+        )
+        SELECT a.id, a.computer, NULL AS cron, NULL AS tz, NULL AS created_at,
+          NULL AS scheduled_for, NULL AS status
+        FROM candidates a
+        WHERE a.computer IS NULL OR EXISTS (
+          SELECT 1 FROM job WHERE agent_id = a.id AND org_id = a.org_id AND ${ownerQueue(now, machines?.owner)}
+        )
+        UNION ALL
+        SELECT a.id, a.computer, t.cron, t.tz, t.created_at, j.scheduled_for, j.status
+        FROM candidates a
+        JOIN agent_trigger t ON t.agent_id = a.id AND t.org_id = a.org_id
+        LEFT JOIN job j ON j.id = (
+          SELECT id FROM job WHERE trigger_id = t.id AND scheduled_for IS NOT NULL
+            AND agent_id = a.id AND org_id = a.org_id
+          ORDER BY scheduled_for DESC LIMIT 1
+        )
+        WHERE a.computer IS NOT NULL AND t.enabled = 1 AND t.kind = 'schedule' AND t.cron IS NOT NULL`)
     },
 
     // ---- Agents -----------------------------------------------------------------------
@@ -231,7 +279,7 @@ export function agentModelRepos(
       return first<AgentRecord>(sql`
         UPDATE agent SET computer = ${computer}
         WHERE id = ${id} AND org_id = ${orgId} AND machine = 'owner' AND computer IS NULL
-          AND NOT EXISTS (SELECT 1 FROM job WHERE agent_id = ${id} AND status = 'running' AND kind <> 'graph')
+          AND ${computerFree(id)}
         RETURNING *`)
     },
     async touchAgentSeen(id, at) {
@@ -286,8 +334,7 @@ export function agentModelRepos(
     claimJobs(agentId, limit, leaseUntil, now, heldPayers, computer) {
       const n = computer ? 1 : Math.max(1, Math.min(50, limit))
       const pin = computer
-        ? sql`computer = ${computer} AND NOT EXISTS (
-            SELECT 1 FROM job WHERE agent_id = ${agentId} AND status = 'running' AND kind <> 'graph')`
+        ? sql`computer = ${computer} AND ${computerFree(agentId)}`
         : sql`computer IS NULL AND ortam_host = 0`
       // The pool is `null` on the row; compare through '' so one NOT IN covers both.
       const held = heldPayers?.length
@@ -299,11 +346,7 @@ export function agentModelRepos(
         WHERE status = 'queued' AND EXISTS (
           SELECT 1 FROM agent WHERE id = ${agentId} AND machine = 'owner' AND paused_at IS NULL AND ${pin})
         AND id IN (
-          SELECT id FROM job WHERE agent_id = ${agentId} AND status = 'queued' AND attended = 0
-            AND kind <> 'graph'
-            AND (scheduled_for IS NULL OR scheduled_for <= ${now})
-            AND (machine_phase IS NULL OR machine_phase = 'released') ${held}
-            ${machines?.owner ?? sql``}
+          SELECT id FROM job WHERE agent_id = ${agentId} AND ${ownerQueue(now, machines?.owner)} ${held}
           ORDER BY created_at, id LIMIT ${n})
         RETURNING *`)
     },

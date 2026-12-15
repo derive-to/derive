@@ -158,8 +158,8 @@ export async function connect(flags, openBrowser) {
       (r) => r.stdout.match(/^ortam (\d+)\.(\d+)\./),
       () => null,
     )
-    if (!version || (Number(version[1]) === 0 && Number(version[2]) < 19))
-      throw new Error("Install Ortam 0.19 or later on this host and check your PATH.")
+    if (!version || (Number(version[1]) === 0 && Number(version[2]) < 21))
+      throw new Error("Install Ortam 0.21 or later on this host and check your PATH.")
     if (protocol === "http:")
       console.warn(
         "Local server. Jobs need a Derive server reachable from inside each Ortam computer.",

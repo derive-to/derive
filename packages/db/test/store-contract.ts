@@ -3321,6 +3321,81 @@ export function runStoreContract(
         expect(await store.getOrtamHost(ORG, user)).toBeNull()
       })
 
+      it("returns only work for this host and uses its heartbeat only for its bound agents", async () => {
+        const user = uuid()
+        await enroll(ORG, user)
+        const host = await request()
+        await store.approveOrtamHost(host.code_hash, ORG, user, now)
+        await store.touchOrtamHost(host.id, now)
+        const optedIn = { created_by: user, ortam_host: 1 }
+        const unbound = await mkAgent(optedIn)
+        const bound = await mkAgent({ ...optedIn, computer: "bound" })
+        const ordinary = await mkAgent({ created_by: user, computer: "ordinary" })
+        const teammate = await mkAgent({ ...optedIn, created_by: uuid(), computer: "theirs" })
+        const elsewhere = await mkAgent({ ...optedIn, org_id: uuid(), computer: "elsewhere" })
+        for (const agent of [ordinary, teammate, elsewhere]) {
+          await mkJob(agent.id, { org_id: agent.org_id })
+          expect((await store.getAgent(agent.id))?.seen_at).toBeNull()
+        }
+        const agents = await store.listAgents(ORG)
+        expect(agents.find((a) => a.id === unbound.id)?.seen_at).toBeNull()
+        expect(agents.find((a) => a.id === bound.id)?.seen_at).toBe(now)
+        const work = async (writes = true) =>
+          (await store.listOrtamWork(ORG, user, now, writes)).map((row) => row.id).sort()
+        await mkJob(bound.id, { attended: 1 })
+        await mkJob(bound.id, { kind: "graph" })
+        await mkJob(bound.id, { scheduled_for: expires_at })
+        expect(await work()).toEqual([unbound.id])
+        await mkJob(bound.id)
+        await mkJob(bound.id)
+        expect(await work()).toEqual([bound.id, unbound.id].sort())
+        expect(await work(false)).toEqual([unbound.id])
+        expect((await store.getAgent(bound.id))?.seen_at).toBeNull()
+        await store.touchOrtamHost(host.id, expires_at)
+        expect((await store.getAgent(bound.id))?.seen_at).toBeNull()
+        await store.updateAgent(bound.id, ORG, { paused_at: now })
+        expect(await work()).toEqual([unbound.id])
+        await store.updateAgent(bound.id, ORG, { paused_at: null })
+        expect(await store.claimJobs(bound.id, 1, expires_at, now, [], "bound")).toHaveLength(1)
+        expect(await work()).toEqual([unbound.id])
+        await store.revokeOrtamHost(host.id, ORG, user)
+        expect((await store.getAgent(bound.id))?.seen_at).toBeNull()
+      })
+
+      it("checks each active Ortam schedule against its latest window", async () => {
+        const user = uuid()
+        const agent = await mkAgent({ created_by: user, ortam_host: 1, computer: "bound" })
+        const schedule = await store.createTrigger({
+          id: uuid(),
+          org_id: ORG,
+          agent_id: agent.id,
+          kind: "schedule",
+          instruction: "Morning report",
+          cron: "0 9 * * *",
+          tz: "Europe/Lisbon",
+        })
+        const run = (scheduled_for: string) =>
+          mkJob(agent.id, { kind: "scheduled", trigger_id: schedule.id, scheduled_for })
+        const last = await run(expires_at)
+        await store.updateJob(last.id, { status: "lost" })
+        const older = await run(now)
+        await store.updateJob(older.id, { status: "succeeded" })
+        const work = () => store.listOrtamWork(ORG, user, expires_at, true)
+        expect(await work()).toEqual([
+          {
+            id: agent.id,
+            computer: agent.computer,
+            cron: schedule.cron,
+            tz: schedule.tz,
+            created_at: schedule.created_at,
+            scheduled_for: expires_at,
+            status: "lost",
+          },
+        ])
+        await store.updateTrigger(schedule.id, ORG, { enabled: 0 })
+        expect(await work()).toEqual([])
+      })
+
       it("allows only one host per membership and fences stale revocations", async () => {
         const user = uuid()
         await enroll(ORG, user)

@@ -180,7 +180,7 @@ import {
 } from "drizzle-orm"
 import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres"
 import { Pool } from "pg"
-import { agentModelRepos, skillJobUsage } from "./agent-model-repos"
+import { agentModelRepos, runnerSeenAt, skillJobUsage } from "./agent-model-repos"
 import {
   DYNAMIC_STATE_PREFIX,
   dynamicRecord,
@@ -602,6 +602,7 @@ export class PgMetaStore implements MetaStore {
   getOrtamHost = this.agentModel.getOrtamHost
   revokeOrtamHost = this.agentModel.revokeOrtamHost
   touchOrtamHost = this.agentModel.touchOrtamHost
+  listOrtamWork = this.agentModel.listOrtamWork
   approveOrtamHost: MetaStore["approveOrtamHost"] = (codeHash, orgId, userId, now) =>
     this.db.transaction(async (tx) => {
       const member = await tx.execute(sql`SELECT id FROM membership
@@ -5421,7 +5422,10 @@ export class PgMetaStore implements MetaStore {
     return (rows[0] as AgentRecord | undefined) ?? null
   }
   listAgents(orgId: string): Promise<AgentRecord[]> {
-    return this.db.select().from(agent).where(eq(agent.org_id, orgId))
+    return this.db
+      .select({ ...getTableColumns(agent), seen_at: runnerSeenAt })
+      .from(agent)
+      .where(eq(agent.org_id, orgId))
   }
   async recordArtifactScanEvent(event: NewArtifactScanEvent): Promise<ArtifactScanEventRecord> {
     const rows = await this.db
@@ -5848,7 +5852,10 @@ export class PgMetaStore implements MetaStore {
     return rows[0] ?? null
   }
   async getAgent(id: string): Promise<AgentRecord | null> {
-    const rows = await this.db.select().from(agent).where(eq(agent.id, id))
+    const rows = await this.db
+      .select({ ...getTableColumns(agent), seen_at: runnerSeenAt })
+      .from(agent)
+      .where(eq(agent.id, id))
     return rows[0] ?? null
   }
   async getOAuthGrant(tokenHash: string): Promise<OAuthGrant | null> {
