@@ -398,8 +398,7 @@ export const dashboardsModel = defineModel({
         SELECT id, org_id, action, created_at,
           CASE WHEN action = 'report' THEN 'Anonymous' ELSE actor END AS actor,
           CASE WHEN action IN ('${MODERATION_ACTIONS.join("', '")}')
-            THEN coalesce(artifact_id, 'Artifact') ELSE coalesce(detail, '') END AS detail,
-          to_char(created_at::timestamptz AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS.MS "UTC"') AS stamp
+            THEN coalesce(artifact_id, 'Artifact') ELSE coalesce(detail, '') END AS detail
         FROM audit_log`,
       key: ["id"],
       time: "createdAt",
@@ -424,7 +423,6 @@ export const dashboardsModel = defineModel({
           "Action",
         ),
         detail: { ...text("detail", "Details"), drill: false },
-        timestamp: { ...text("stamp", "Time"), drill: false },
         createdAt: published("When"),
       },
       records: {

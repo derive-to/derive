@@ -104,7 +104,7 @@ export const AUDIT = dashboard(
                   { id: "action", member: "audit.action" },
                   { id: "who", member: "audit.actor" },
                   { id: "detail", member: "audit.detail" },
-                  { id: "when", member: "audit.timestamp" },
+                  { id: "when", member: "audit.createdAt" },
                 ],
                 time: over("audit"),
                 order: [
