@@ -93,7 +93,7 @@ export type Ortam = z.infer<typeof ortamConfig>
 export function ortamFromEnv(raw?: string, server?: string): Ortam | undefined {
   if (!raw) return
   try {
-    origin.parse(server)
+    if (origin.parse(server) !== server) throw Error("Invalid Derive origin")
     return ortamConfig.parse(JSON.parse(raw))
   } catch {
     throw new Error("Check DERIVE_ORTAM and the Derive HTTPS base URL.")

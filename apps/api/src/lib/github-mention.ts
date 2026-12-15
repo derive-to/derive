@@ -863,7 +863,7 @@ export const runGithubMentionTurnById = async (
     // A Derive-machine agent starts now rather than at the next tick; after the comment,
     // because the person is waiting for the comment and not for the machine.
     if (handed?.kind === "handed_off") {
-      const wake = await machineWakeFor(ctx, handed.job).catch(() => null)
+      const wake = await machineWakeFor(ctx, handed.job, "mention").catch(() => null)
       if (wake)
         await wake().catch((e) =>
           log.warn("hand_off machine wake failed", { job: handed.job.id, error: String(e) }),

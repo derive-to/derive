@@ -367,7 +367,7 @@ export const jobRoutes = (ctx: AppContext) => {
   const app = new OpenAPIHono<BlankEnv>()
   const jobDeps = jobDepsFrom(ctx)
   const wakeCloud = async (c: Context, job: JobRecord) => {
-    const wake = await machineWakeFor(ctx, job)
+    const wake = await machineWakeFor(ctx, job, "request")
     if (wake) await ctx.afterResponse(c, wake)
   }
   const turnsFor = async (job: JobRecord) =>

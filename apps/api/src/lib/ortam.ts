@@ -63,7 +63,7 @@ export async function ortamPass(
   async function call(op: "save" | "up" | "exec", body: object) {
     const res = await fetcher(`${endpoint}/${op}`, {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(body),
       signal: deadline ?? AbortSignal.timeout(25000),

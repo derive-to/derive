@@ -1375,12 +1375,14 @@ export const jobDepsFrom = (ctx: AppContext) =>
 export const machineWakeFor = async (
   ctx: AppContext,
   job: JobRecord,
+  source: "request" | "mention",
 ): Promise<(() => Promise<unknown>) | null> => {
   const { meta, deps } = ctx
   if (job.kind === "graph" || job.attended === 1) return null
   const agent = await meta.getAgent(job.agent_id)
   if (!agent || agent.org_id !== job.org_id) return null
   if (agent.ortam_host && managedByOrtam(deps.ortam, agent.org_id, agent.created_by)) {
+    if (source === "mention" && ctx.attendedTurnBudgetMs) return null
     if (!agent.computer && job.status !== "queued") return null
     return () => ortamPass(jobDepsFrom(ctx), deps.baseUrl, deps.runtimeFetch, agent)
   }

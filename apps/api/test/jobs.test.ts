@@ -29,6 +29,7 @@ import {
   advanceSandbox,
   machineDepsFrom,
   machinePass,
+  machineWakeFor,
 } from "../src/lib/job-machine"
 import { HELD_FOR_BUDGET, jobTick, OWNER_LEFT } from "../src/lib/jobs"
 import { catalogOf } from "../src/lib/model-catalog"
@@ -208,7 +209,7 @@ describe("jobs: ask, pull, report", () => {
     const runtimeFetch: typeof fetch = async (url, init) => {
       const op = String(url).slice(config.endpoint.length)
       calls.push(op)
-      expect(init?.redirect).toBe("error")
+      expect(init?.redirect).toBe("manual")
       expect(new Headers(init?.headers).get("authorization")).toBe("Bearer host-only")
       const body = JSON.parse(String(init?.body))
       expect(JSON.stringify(body)).not.toContain(config.token)
@@ -311,6 +312,7 @@ describe("jobs: ask, pull, report", () => {
       expect(() => ortamFromEnv(JSON.stringify({ ...raw, endpoint }), server)).toThrow(
         "Check DERIVE_ORTAM",
       )
+    expect(() => ortamFromEnv(JSON.stringify(raw), `${server} `)).toThrow("Check DERIVE_ORTAM")
     const host = ortamFromEnv(JSON.stringify(raw), server)
     const saves: string[] = []
     const calls: string[] = []
@@ -331,7 +333,12 @@ describe("jobs: ask, pull, report", () => {
       }
       return Response.json({ computer: `replacement@${"c".repeat(32)}` })
     }
-    const { app, meta } = await setup("ortam-tick", { baseUrl: server, ortam: host, runtimeFetch })
+    const { app, meta, ctx } = await setup("ortam-tick", {
+      baseUrl: server,
+      ortam: host,
+      runtimeFetch,
+      attendedTurnBudgetMs: 22000,
+    })
     const tick = () =>
       ortamPass(
         { meta, ortam: host, cloud: { secret: "test-encryption-key" } },
@@ -351,6 +358,10 @@ describe("jobs: ask, pull, report", () => {
     expect(calls).toEqual([])
     expect((await ask(app, owner.email, id, "test")).status).toBe(201)
     expect((await meta.getAgent(id))?.computer).toBeNull()
+    const [queued] = await meta.listJobs({ orgId: "default", agentId: id })
+    if (!queued) throw Error("missing queued job")
+    expect(await machineWakeFor(ctx, queued, "mention")).toBeNull()
+    expect(await machineWakeFor(ctx, { ...queued, status: "cancelled" }, "request")).toBeNull()
     await tick()
     expect((await meta.getAgent(id))?.computer).toBeNull()
     await meta.setMembership({ id: "owner", org_id: "default", user_id: owner.id, role: "owner" })
