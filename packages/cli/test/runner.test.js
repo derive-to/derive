@@ -453,61 +453,9 @@ ${script}
     command("loginctl", "echo yes")
     command("systemctl", `if test "$2" = is-active; then test -z "\${INACTIVE-}"; fi`)
     command("systemd-notify", "")
-    command(
-      "ortam",
-      `
-test -z "\${DERIVE_TOKEN-}"
-case "$1" in
---version) echo "ortam \${ORTAM_TEST_VERSION:-0.20.0}" ;;
-inspect) case "$2" in
-  derive-ag_c@*) exit 1 ;;
-  derive-ag_?@*) exit 0 ;;
-  derive-tools-*@*)
-    if test "$2" = "\${REPLACED-}"; then
-      test "$3" = --live
-      printf '{"name":"%s","error":"replaced"}' "\${2%@*}"
-      exit 1
-    fi
-    if test "$2" = "\${MISSING-}"; then
-      test "$3" = --live
-      printf '{"name":"%s","error":"missing"}' "\${2%@*}"
-      exit 1
-    fi ;;
-  *) exit 2 ;;
- esac
- printf '{"name":"%s","state":"stopped","id":"%s"}' "\${2%@*}" "\${WRONG_ID:-${"b".repeat(32)}}" ;;
-save)
-  test "$4" = --request
-  test "\${#5}" = 64
-  test "$6" = --json
-  if test ! -f "$HOME/$3"; then
-    echo "$2 $5" >"$HOME/$3"
-    echo "created $3" >>"$TRACE"
-    if test "$3" = derive-ag_a; then exit 1; fi
-  fi
-  test "$(cat "$HOME/$3")" = "$2 $5"
-  printf '{"name":"%s","id":"%s"}' "$3" "${"a".repeat(32)}" ;;
-up) case "$2" in
-  derive-tools-*@*) printf '{"name":"%s","id":"%s"}' "\${2%@*}" "\${2#*@}" ;;
-  derive-tools-*) test "$*" = "up $2 --new --memory 4096 --internet --json"
-    test ! -f "$HOME/$2"
-    if test -n "\${NO_RECEIPT-}"; then touch "$HOME/$2"; exit 1; fi
-    printf '{"name":"%s","id":"%s"}' "$2" "${"b".repeat(32)}" ;;
-  *) echo '{"name":"derive-ag_b","id":"${"a".repeat(32)}"}' ;;
- esac ;;
-exec) case "$2" in
-  derive-tools-*@*)
-    cat > "$HOME/tools.tgz"
-    tar -tzf "$HOME/tools.tgz" > "$HOME/files"
-    grep -Fx bin/derive.js "$HOME/files" >/dev/null
-    grep -Fx src/ortam.js "$HOME/files" >/dev/null
-    test -z "\${INTERRUPT-}" ;;
-  *) read -r grant; test "$grant" = dkjob_fixture; echo work >> "$TRACE" ;;
- esac ;;
-stop) ;;
-*) exit 7 ;;
-esac`,
-    )
+    writeFileSync(join(dir, "ortam"), readFileSync(new URL("./ortam.cjs", import.meta.url)), {
+      mode: 0o755,
+    })
     const agents = [
       { id: "ag_a", computer: null },
       { id: "ag_b", computer: null },
@@ -630,7 +578,7 @@ esac`,
       rmSync(unit)
       const outdated = await execute(args, { ORTAM_TEST_VERSION: "0.18.0" })
       expect(outdated.status).toBe(1)
-      expect(outdated.output).toContain("Ortam 0.20")
+      expect(outdated.output).toContain("Ortam 0.21")
       expect(pairings).toBe(0)
       const other = `http://127.0.0.1:${previous.address().port}`
       const expires_at = new Date(Date.now() + 60000).toISOString()
@@ -694,7 +642,7 @@ esac`,
       expect(calls.match(/save derive-tools-[a-f0-9]+@b{32}/g)).toHaveLength(4)
       expect(calls.match(/created derive-ag_a/g)).toHaveLength(1)
       expect(calls.match(/created derive-ag_b/g)).toHaveLength(1)
-      expect(calls.match(/up derive-tools-[a-f0-9]+ --new/g)).toHaveLength(1)
+      expect(calls.match(/create derive-tools-[a-f0-9]+/g)).toHaveLength(1)
       expect(calls.match(/up derive-tools-[a-f0-9]+@b{32}/g)).toHaveLength(1)
       expect(calls).toContain("loginctl enable-linger")
       expect(calls).toContain("systemctl --user enable derive-ortam.service")
@@ -716,8 +664,8 @@ esac`,
       expect((await execute(args)).status).toBe(0)
       expect(JSON.parse(readFileSync(file, "utf8")).pin).toBe(`${attempted}@${"b".repeat(32)}`)
       const retry = readFileSync(trace, "utf8").slice(calls.length)
-      expect(retry.match(/up derive-tools-[a-f0-9]+ --new/g)).toEqual(
-        Array(3).fill(`up ${attempted} --new`),
+      expect(retry.match(/create derive-tools-[a-f0-9]+/g)).toEqual(
+        Array(3).fill(`create ${attempted}`),
       )
       const removed = JSON.parse(readFileSync(file, "utf8")).pin
       const interrupted = await execute(args, { MISSING: removed, INTERRUPT: "1" })
@@ -727,6 +675,14 @@ esac`,
       const rebuilt = await execute(args, { MISSING: installing })
       expect(rebuilt.status, rebuilt.output).toBe(0)
       expect(JSON.parse(readFileSync(file, "utf8")).pin).not.toBe(installing)
+      const installed = JSON.parse(readFileSync(file, "utf8")).pin
+      const failed = await execute(args, { MISSING: installed, DIAGNOSTIC: "1" })
+      expect(failed.status).toBe(1)
+      expect(failed.output).toContain("no space left on device")
+      const both = await execute(args, { DIAGNOSTIC: "1", STOP_FAIL: "1" })
+      expect(both.status).toBe(1)
+      expect(both.output).toContain("no space left on device")
+      expect(both.output).toContain("ortam stop unconfirmed")
     } finally {
       previous.close()
       server.close()
@@ -739,22 +695,7 @@ esac`,
     const ref = `derive-ag_1@${"1".repeat(32)}`
     const trace = join(dir, "trace")
     const fake = join(dir, "ortam")
-    writeFileSync(
-      fake,
-      `#!/bin/sh
-set -eu
-test -z "\${DERIVE_TOKEN-}"
-echo "$1 $2" >> "$TRACE"
-case "$1" in
-fork) if test "$MODE" = partial; then echo '{"name":"derive-ag_1","id":"${"1".repeat(32)}","error":"unconfirmed"}'; exit 1; fi
-echo '{"name":"derive-ag_1","id":"${"1".repeat(32)}"}' ;;
-up) test "$2" = "$REF"; echo '{"name":"derive-ag_1","id":"${"1".repeat(32)}"}' ;;
-exec) test "$2" = "$REF"; read -r grant; test "$grant" = dkjob_fixture; if test "$MODE" = busy; then exit 75; fi; echo dispatched >> "$TRACE" ;;
-*) exit 7 ;;
-esac
-`,
-      { mode: 0o755 },
-    )
+    writeFileSync(fake, readFileSync(new URL("./ortam.cjs", import.meta.url)), { mode: 0o755 })
     let computer = null
     let done = true
     let failure
@@ -820,10 +761,12 @@ esac
     try {
       expect(await once()).toBe(0)
       expect(pulls).toEqual([{ computer: ref, limit: 1 }])
+      expect(await once("old")).toBe(1)
+      expect(pulls).toHaveLength(1)
       done = false
       expect(await once()).toBe(2)
       const calls = readFileSync(trace, "utf8")
-      expect(calls.match(/fork tools/g)).toHaveLength(1)
+      expect(calls.match(/fork tools@b{32}/g)).toHaveLength(1)
       expect(calls.match(/dispatched/g)).toHaveLength(2)
       expect(calls).toContain(`up ${ref}`)
       expect(await once("busy")).toBe(1)
