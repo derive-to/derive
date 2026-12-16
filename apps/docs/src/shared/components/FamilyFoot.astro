@@ -37,7 +37,7 @@ const embedded = [
   },
 ] as const
 ---
-<footer class="directory" data-pagefind-ignore>
+<footer class="f-foot" data-pagefind-ignore>
   <div class="directory-inner">
     <nav class="embed" aria-label="Embed in your product">
       <div class="embed-heading">Embed in<br/> your product.</div>
@@ -56,7 +56,7 @@ const embedded = [
     </nav>
     <nav class="directory-grid" aria-label="Footer">
       <div class="directory-head">
-        <a href={to("/")} aria-label="Derive, home">
+        <a class="f-brand" href={to("/")} aria-label="Derive, home">
           <svg width="27" height="36" viewBox="0 0 620 824" aria-hidden="true"><path d={GLYPH} fill="currentColor"/></svg>
           Derive
         </a>
@@ -89,14 +89,14 @@ const embedded = [
   </div>
 </footer>
 <style>
-.directory{background:var(--carbon);color:var(--ivory);font:400 14px/1.5 var(--sans);letter-spacing:-.01em}
+.f-foot{background:var(--carbon);color:var(--ivory);font:400 14px/1.5 var(--sans);letter-spacing:-.01em}
 .directory-inner{container-type:inline-size;box-sizing:border-box;max-width:1360px;margin:auto;padding:54px clamp(20px,6vw,104px) 32px}
 .directory-base{display:flex;align-items:center;gap:16px 26px;flex-wrap:wrap}
 
-.directory a{color:inherit;text-decoration:none;cursor:pointer}
-.directory a:hover{text-decoration:underline;text-underline-offset:4px}
-.directory a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
-.directory-grid .directory-head a:first-child{color:var(--ivory);padding-top:0;line-height:1;display:flex;align-items:center;gap:10px;font-size:38px;font-weight:570;letter-spacing:-.055em}
+.f-foot a{color:inherit;text-decoration:none;cursor:pointer}
+.f-foot a:hover{text-decoration:underline;text-underline-offset:4px}
+.f-foot a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.directory-grid .directory-head .f-brand{color:var(--ivory);padding-top:0;line-height:1;display:flex;align-items:center;gap:10px;font-size:38px;font-weight:570;letter-spacing:-.055em}
 .directory-head a:last-child{font-size:16px;margin-top:12px}
 .embed{display:grid;grid-template-columns:1.2fr 2fr 2fr;gap:36px;align-items:start}
 .embed-heading{font:510 clamp(30px,3.1cqw,42px)/1.06 var(--sans);letter-spacing:-.043em}

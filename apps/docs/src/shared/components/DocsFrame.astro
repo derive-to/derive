@@ -70,7 +70,7 @@ const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
 </div>
 <style>
 :global(html:has(.docs-main)) {scroll-padding-top:calc(var(--derive-header) + 24px)}
-:global(.docs-main),:global(.docs-main + .directory) {margin-left:264px}
+:global(.docs-main),:global(.docs-main + .f-foot) {margin-left:264px}
 :global(.docs-main) {
   --guide-muted:color-mix(in srgb,var(--type) 68%,var(--field));
   --guide-line:color-mix(in srgb,var(--type) 15%,var(--field));
@@ -133,7 +133,7 @@ const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
   .guide-outline a {padding-block:9px;font-size:14px}
 }
 @media(max-width:860px) {
-  :global(.docs-main),:global(.docs-main + .directory) {margin-left:0}
+  :global(.docs-main),:global(.docs-main + .f-foot) {margin-left:0}
   .docs-frame {padding:28px 16px 48px}
   .docs-navigation {width:min(300px,86vw)}
   .docs-navigation:not([popover]) {position:static;width:100%;border:none}
@@ -173,7 +173,11 @@ const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
   font:400 13px/1.7 var(--mono);font-variant-ligatures:none;letter-spacing:0;outline-offset:-2px
 }
 .guide-body pre code {font:inherit}
-.guide-body .is-marked {background:#ffffff1a;box-shadow:-4px 0 #ffb391}
+/* Keep a solid background behind wrapped Shiki tokens, including marked lines. */
+.guide-body pre.github-dark .line {background:#24292e}
+.guide-body pre.github-dark .line.is-marked {background:#2b3035;box-shadow:-4px 0 #ffb391}
+.guide-body pre.github-dark .line span {background-color:inherit}
+.guide-body pre.github-dark span[style*="color:#6a737d" i] {color:#aab6c3!important}
 .guide-body .quickstart-terminal .d-code {margin:0;border-radius:0}
 @media(max-width:720px){
   .guide-body pre:not(.d-live *),.guide-body pre code {white-space:pre-wrap;overflow-wrap:anywhere}
