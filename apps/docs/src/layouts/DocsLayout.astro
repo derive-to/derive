@@ -1,13 +1,11 @@
 ---
 import type { MarkdownHeading } from "astro"
-import Header from "../components/Header.astro"
 import Search from "../components/Search.astro"
-import Sidebar from "../components/Sidebar.astro"
-import TableOfContents from "../components/TableOfContents.astro"
 import navigation from "../generated/navigation.json"
 import Brand from "../shared/components/Brand.astro"
+import DocsFrame from "../shared/components/DocsFrame.astro"
+import FamilyBar from "../shared/components/FamilyBar.astro"
 import FamilyFoot from "../shared/components/FamilyFoot.astro"
-import MarkdownActions from "../shared/components/MarkdownActions.astro"
 import "../styles/docs.css"
 
 interface Props {
@@ -36,14 +34,20 @@ const canonical = new URL(pagePath, Astro.site)
 const pageTitle = isHome
   ? "Derive Workspace docs | Review agent work with your team"
   : `${title} | Derive Workspace docs`
-const contentPages = navigation.pages.filter((page) => page.slug !== "index")
-const pageIndex = contentPages.findIndex((page) => page.slug === slug)
-const previousPage = pageIndex > 0 ? contentPages[pageIndex - 1] : undefined
-const nextPage = pageIndex >= 0 ? contentPages[pageIndex + 1] : undefined
-const activeSection = navigation.sections.find((section) =>
-  section.pages.some((page) => page.slug === slug),
-)
-const hrefFor = (page: { slug: string }) => `/${page.slug}/`
+const sections = navigation.sections.map((section, index) => ({
+  title: section.label,
+  pages: [
+    ...(index === 0 ? [{ title: "Overview", href: "/" }] : []),
+    ...section.pages.map((page) => ({ title: page.title, href: `/${page.slug}/` })),
+  ],
+}))
+const outline = isHome
+  ? [
+      { depth: 2, slug: "start-title", text: "Start with your task" },
+      { depth: 2, slug: "quickstart-title", text: "Publish a live artifact" },
+      { depth: 2, slug: "browse-title", text: "Browse the documentation" },
+    ]
+  : headings
 const updatedLabel = lastUpdated
   ? new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric" }).format(
       lastUpdated,
@@ -100,81 +104,27 @@ const updatedLabel = lastUpdated
   </head>
   <body class:list={{ "home-page": isHome }}>
     <a class="skip-link" href="#main-content">Skip to content</a>
-    <Header />
+    <FamilyBar docs="Workspace" current={Astro.url.href} signin="nav_signin" />
     <Search />
 
-    <dialog class="navigation-dialog" id="mobile-navigation" data-pagefind-ignore>
-      <div class="navigation-dialog-header">
-        <span>Documentation</span>
-        <button type="button" data-navigation-close aria-label="Close documentation navigation">Close</button>
-      </div>
-      <Sidebar activeSlug={slug} mobile />
-    </dialog>
-
-    <div class:list={["docs-shell", { "docs-shell-home": isHome }]}>
-      <aside class="sidebar-column" data-pagefind-ignore>
-        <Sidebar activeSlug={slug} />
-      </aside>
-
-      <main id="main-content" class:list={["main-column", { "main-column-home": isHome }]}>
-        {isHome ? (
-          <Fragment>
-            <div class="article-tools">
-              <p class="home-kicker">Derive Workspace</p>
-              <MarkdownActions href={markdownPath} />
-            </div>
-            <slot />
-          </Fragment>
-        ) : (
-          <article class="docs-article" data-pagefind-body>
-            <header class="article-header">
-              <div class="article-tools">
-                <nav class="article-breadcrumbs" aria-label="Breadcrumb">
-                  <a href="/">Workspace</a>
-                  <span aria-hidden="true">/</span>
-                  <span data-pagefind-meta="section">{activeSection?.label ?? "Documentation"}</span>
-                </nav>
-                {!noindex && <MarkdownActions href={markdownPath} />}
-              </div>
-              <h1 data-pagefind-meta="title">{title}</h1>
-              <p>{description}</p>
-            </header>
-            {!noindex && headings.some(({ depth }) => depth === 2 || depth === 3) && <TableOfContents headings={headings} mobile />}
-            <div class="docs-content">
-              <slot />
-            </div>
-            {(editUrl || updatedLabel) && (
-              <footer class="article-meta" data-pagefind-ignore>
-                {updatedLabel && <span>Updated {updatedLabel}</span>}
-                {editUrl && <a href={editUrl}>Edit this page on GitHub <span aria-hidden="true">↗</span></a>}
-              </footer>
-            )}
-            {(previousPage || nextPage) && (
-              <nav class="page-navigation" aria-label="Documentation pages" data-pagefind-ignore>
-                {previousPage ? (
-                  <a class="page-previous" href={hrefFor(previousPage)}>
-                    <span>Previous</span>
-                    <strong>← {previousPage.title}</strong>
-                  </a>
-                ) : <span></span>}
-                {nextPage && (
-                  <a class="page-next" href={hrefFor(nextPage)}>
-                    <span>Next</span>
-                    <strong>{nextPage.title} →</strong>
-                  </a>
-                )}
-              </nav>
-            )}
-          </article>
+    <main id="main-content" class="docs-main" tabindex="-1" data-pagefind-body>
+      <DocsFrame sections={sections} current={pagePath} headings={outline} title={title}
+        description={description} markdown={noindex ? undefined : markdownPath}>
+        <Fragment slot="resources">
+          <a href="https://derive.to/">Derive Workspace</a>
+          <a href="https://github.com/derive-to/derive">GitHub ↗</a>
+          <a href="/llms.txt">Agent index</a>
+        </Fragment>
+        {isHome ? <slot /> : <div class="docs-content"><slot /></div>}
+        {!noindex && (
+          <footer class="article-meta" data-pagefind-ignore>
+            {updatedLabel && <span>Updated {updatedLabel}</span>}
+            {editUrl && <a href={editUrl}>Edit this page on GitHub <span aria-hidden="true">↗</span></a>}
+            <a href="https://github.com/derive-to/derive/issues/new/choose">Documentation feedback ↗</a>
+          </footer>
         )}
-      </main>
-
-      {!isHome && !noindex && (
-        <aside class="toc-column">
-          <TableOfContents headings={headings} />
-        </aside>
-      )}
-    </div>
+      </DocsFrame>
+    </main>
 
     <FamilyFoot markdown={noindex ? undefined : markdownPath}>
       <a href="/reference/licensing/">Licensing</a>
@@ -182,31 +132,6 @@ const updatedLabel = lastUpdated
 
     <script>
       import "../shared/site/shell.js"
-
-      const navigationDialog = document.querySelector<HTMLDialogElement>("#mobile-navigation")
-      document.querySelector("[data-navigation-open]")?.addEventListener("click", () => navigationDialog?.showModal())
-      document.querySelector("[data-navigation-close]")?.addEventListener("click", () => navigationDialog?.close())
-      navigationDialog?.addEventListener("click", (event) => {
-        if (event.target === navigationDialog) navigationDialog.close()
-      })
-
-      for (const block of document.querySelectorAll<HTMLPreElement>(".docs-content pre, .home-page pre")) {
-        const wrapper = document.createElement("div")
-        wrapper.className = "code-block"
-        block.before(wrapper)
-        wrapper.append(block)
-        const button = document.createElement("button")
-        button.type = "button"
-        button.className = "copy-code"
-        button.textContent = "Copy"
-        button.setAttribute("aria-label", "Copy code")
-        button.addEventListener("click", async () => {
-          await navigator.clipboard.writeText(block.textContent ?? "")
-          button.textContent = "Copied"
-          window.setTimeout(() => { button.textContent = "Copy" }, 1600)
-        })
-        wrapper.append(button)
-      }
 
       for (const heading of document.querySelectorAll<HTMLElement>(".docs-content :is(h2, h3)")) {
         if (!heading.id) continue
@@ -218,28 +143,6 @@ const updatedLabel = lastUpdated
         heading.append(anchor)
       }
 
-      const tocLinks = Array.from(
-        document.querySelectorAll<HTMLAnchorElement>("[data-toc-link]"),
-      )
-      const observedHeadings = Array.from(document.querySelectorAll<HTMLElement>(".docs-content :is(h2, h3)"))
-      if (tocLinks.length && observedHeadings.length) {
-        const visible = new Set<string>()
-        const observer = new IntersectionObserver((entries) => {
-          for (const entry of entries) {
-            if (entry.isIntersecting) visible.add(entry.target.id)
-            else visible.delete(entry.target.id)
-          }
-          const active = observedHeadings.find((heading) => visible.has(heading.id))?.id
-            ?? [...observedHeadings].reverse()
-              .find((heading) => heading.getBoundingClientRect().top <= 112)?.id
-            ?? observedHeadings[0]?.id
-          for (const link of tocLinks) {
-            if (link.dataset.tocLink === active) link.setAttribute("aria-current", "location")
-            else link.removeAttribute("aria-current")
-          }
-        }, { rootMargin: "-96px 0px -70%" })
-        observedHeadings.forEach((heading) => observer.observe(heading))
-      }
     </script>
   </body>
 </html>

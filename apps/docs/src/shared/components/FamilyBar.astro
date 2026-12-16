@@ -22,7 +22,7 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
   <nav class="f-primary" aria-label="Derive">
     {menus.map(({ label, study, feature, sections }) => (
       <details name="primary">
-        <summary>{label}</summary>
+        <summary aria-current={docs && label === "Docs" ? "location" : undefined}>{label}</summary>
         <div class="f-flyout">
           <a class="f-feature" href={to(feature[1])}>
             <FaceStudy study={study} />
@@ -58,7 +58,7 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
       <a href={to("/learn")}>Get started →</a>
       {menus.map(({label,feature,sections}) => (
         <details name="mobile">
-          <summary>{label}</summary>
+          <summary aria-current={docs && label === "Docs" ? "location" : undefined}>{label}</summary>
           <a href={to(feature[1])}>{feature[0]} →</a>
           {sections.map(([title,links]) => (
             <div>
@@ -81,7 +81,16 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
           <a href={to(href)} aria-current={docs === label ? "location" : undefined}>{label}</a>
         ))}
       </nav>
-      <div class="f-tools"><slot /></div>
+      <div class="f-tools">
+        <slot />
+        <button type="button" class="f-search" data-search-open aria-haspopup="dialog" aria-label={`Search ${docs}`}>
+          <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.2" stroke="currentColor" stroke-width="1.4"/><path d="m9.2 9.2 3.3 3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <span>Search {docs}</span><kbd aria-hidden="true">/</kbd>
+        </button>
+        <button class="f-contents" type="button" popovertarget="d-side" data-nav-toggle>
+          <span>Guides</span><span>Close</span>
+        </button>
+      </div>
     </div>
   </div>
 )}
@@ -90,6 +99,15 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
 (() => {
   const nav = document.querySelector(".f-primary")
   const drawer = document.getElementById("site-menu")
+  const search = document.querySelector(".f-search")
+  if (search) document.addEventListener("keydown", event => {
+    if (event.target.closest("input,textarea,select,[contenteditable=true]")) return
+    if (event.key === "/" || (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey))) {
+      event.preventDefault()
+      close()
+      search.click()
+    }
+  })
   let timer
   const close = (restore = false) => {
     clearTimeout(timer)
@@ -170,17 +188,30 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
 .f-docs nav a:hover,.f-docs nav a[aria-current] {color:var(--type);box-shadow:0 2px var(--study-ink)}
 .f-docs nav a[aria-current] {font-weight:620}
 .f-tools>a {font-size:14px;color:inherit;text-underline-offset:4px}
+.f-search {display:flex;align-items:center;gap:8px;width:min(260px,24vw);height:32px;box-sizing:border-box;padding:0 8px 0 10px;border:1px solid var(--line);border-radius:4px;background:var(--wash);color:var(--type);font:400 13px/1 var(--sans);cursor:pointer}
+.f-search span {flex:1;text-align:left}
+.f-search kbd {padding:3px 5px;font:500 11px/1 var(--mono);border-radius:4px;background:var(--field);border:1px solid var(--line)}
+.f-search:hover {border-color:var(--type)}
+.f-contents {display:none;width:60px;height:36px;padding:0;place-items:center;font:550 13px/1 var(--sans);border:1px solid var(--line);border-radius:5px;background:none;color:var(--type);cursor:pointer}
+.f-contents:hover,body:has(#d-side:popover-open) .f-contents {background:var(--wash)}
+.f-contents span:last-child,body:has(#d-side:popover-open) .f-contents span:first-child {display:none}
+body:has(#d-side:popover-open) .f-contents span:last-child {display:inline}
+@media(max-width:860px){
+  .f-contents {display:grid}
+  .f-search {width:40px;height:40px;padding:0;justify-content:center;border:none;background:none}
+  .f-search :is(span,kbd),.f-tools>a {display:none}
+  .f-tools {gap:0}
+}
 @media(max-width:960px){.f-top,.f-docs-inner{padding-inline:4vw}}
 @media(max-width:760px){
   :root {--derive-bar:64px}
-  .f-docs nav span,.f-tools>a {display:none}
+  .f-docs nav span {display:none}
   .f-docs nav {font-size:14px}
-  .f-tools {gap:0}
 }
 @media(max-width:460px){
   .f-docs-inner {padding-inline:12px 6px}
   .f-docs nav {font-size:clamp(12px,3.6vw,14px);gap:clamp(9px,3.6vw,16px)}
-  .f-tools>button {width:clamp(32px,10vw,40px)}
+  .f-search {width:clamp(32px,10vw,40px)}
 }
 .f-theme svg { display: none; }
 .f-theme[data-mode="light"] .i-sun, .f-theme[data-mode="dark"] .i-moon, .f-theme[data-mode="system"] .i-sys, .f-theme:not([data-mode]) .i-sun { display: block; }
@@ -195,7 +226,7 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
 .f-top summary:after {content:"";width:5px;height:5px;transform:rotate(45deg);border:solid currentColor;border-width:0 1.5px 1.5px 0;margin:-3px 1px 0 2px}
 .f-top details[open]>summary:after {transform:rotate(225deg);margin-top:3px}
 .f-top summary:hover,.f-top details[open]>summary,.f-primary>a:hover,.f-signin:hover,.f-drawer a:hover,.f-group a:hover {background:var(--wash)}
-.f-top a[aria-current] {text-decoration:underline;text-underline-offset:4px}
+.f-top :is(a,summary)[aria-current] {background:var(--wash);font-weight:580}
 .f-top .f-start {height:40px;padding:0 16px;background:var(--type);color:var(--field);cursor:pointer}
 .f-top .f-start:hover {background:color-mix(in srgb,var(--type) 85%,var(--field))}
 .f-flyout {

@@ -70,6 +70,9 @@ for (const path of htmlFiles) {
   const label = relative(DIST, path)
   for (const element of [
     'class="site-header"',
+    'class="docs-navigation"',
+    'id="d-side"',
+    "data-nav-toggle",
     'aria-label="Derive"',
     'aria-label="Documentation"',
     'href="/" aria-current="location"',
@@ -115,11 +118,7 @@ for (const path of htmlFiles) {
 }
 
 const homeHtml = readFileSync(join(DIST, "index.html"), "utf8")
-for (const brandedContract of [
-  'class="docs-navigation',
-  'class="start-list"',
-  "Review agent work with your team.",
-])
+for (const brandedContract of ['class="start-list"', "Derive Workspace"])
   if (!homeHtml.includes(brandedContract))
     fail(`documentation home lacks branded shell contract ${brandedContract}`)
 const startPosition = homeHtml.indexOf('class="home-section start-section"')

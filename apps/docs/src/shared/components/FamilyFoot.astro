@@ -30,7 +30,7 @@ const embedded = [
     text: "Add comments, votes and versions to AI reports.",
     links: [
       ["Live demo", "#playground"],
-      ["Quickstart", "/docs"],
+      ["Quickstart", "/docs/quickstart"],
       ["React", "/docs/react"],
       ["Server", "/docs/server"],
     ],
@@ -45,7 +45,7 @@ const embedded = [
         <div class="library">
           <a class="library-name" href={to(href)}>
             <span class="library-mark"><FaceStudy study={study}/></span>
-            <span>{name} ↗</span>
+            <span>{name} →</span>
           </a>
           <p>{text}</p>
           <div class="library-links">
@@ -63,14 +63,16 @@ const embedded = [
         <a href={to("/learn")}>Get started →</a>
       </div>
       <div>
-        <a class="directory-title" href={to("/")}>Workspace</a>
+        <a class="directory-title" href={to("/")}>Derive Workspace</a>
         {menus[0].sections[0][1].slice(1).map(link => <a href={to(link[1])}>{link[0]}</a>)}
         <a href={to("/pricing")}>Pricing</a>
       </div>
       {menus.slice(1).map(menu => (
         <div>
           <a class="directory-title" href={to(menu.feature[1])}>{menu.label}</a>
-          {menu.sections.map(([,links]) => links.map(link => <a href={to(link[1])}>{link[0]}</a>))}
+          {menu.sections.map(([title,links]) => title === "Read as Markdown"
+            ? <a href={to("/for-agents#markdown")}>Markdown and indexes</a>
+            : links.map(link => <a href={to(link[1])}>{link[0]}</a>))}
         </div>
       ))}
     </nav>

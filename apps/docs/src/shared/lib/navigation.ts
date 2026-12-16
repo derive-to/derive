@@ -69,14 +69,14 @@ export const menus = [
         "Connect",
         [
           ["Workspace MCP", "/for-agents#connect", "Set up your agent"],
-          ["Dashboard MCP", "/dashboards/docs/mcp", "Query your own data"],
-          ["Artifact tools", "/derive-artifacts/docs/agents", "Publish a local revision"],
+          ["Dashboards MCP", "/dashboards/docs/mcp", "Query your own data"],
+          ["Artifacts tools", "/derive-artifacts/docs/agents", "Publish a local revision"],
         ],
       ],
       [
         "Read as Markdown",
         [
-          ["Workspace index", "https://docs.derive.to/llms.txt"],
+          ["Derive Workspace index", "https://docs.derive.to/llms.txt"],
           ["Site index", "/learn/llms.txt"],
           ["Full site text", "/learn/llms-full.txt"],
           ["Derive Dashboards index", "/dashboards/docs/llms.txt"],
@@ -93,7 +93,7 @@ export const menus = [
       [
         "Documentation",
         [
-          ["Workspace docs", documentation.Workspace, "Review reports with your team"],
+          ["Derive Workspace docs", documentation.Workspace, "Review reports with your team"],
           ["Derive Dashboards docs", documentation.Dashboards, "Embed interactive charts"],
           ["Derive Artifacts docs", documentation.Artifacts, "Embed report review in your app"],
         ],

@@ -1,9 +1,9 @@
 export const docsHome = {
   source: "apps/docs/content/index.mdx",
   slug: "index",
-  title: "Review agent work in Derive Workspace",
+  title: "Derive Workspace",
   description:
-    "Publish a report, review it with teammates and keep every revision at the same link in Derive Workspace.",
+    "Share reports with your team. Comment on a draft, compare versions and ask an agent to revise it. Use the hosted workspace or run your own.",
   stripHeading: false,
 }
 
@@ -11,7 +11,7 @@ export const docsHome = {
 // same sections that the content generator flattens into docsPages.
 export const docsSections = [
   {
-    label: "Start here",
+    label: "Get started",
     pages: [
       {
         source: "apps/docs/content/first-artifact.md",
