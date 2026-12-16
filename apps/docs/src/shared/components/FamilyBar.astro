@@ -41,7 +41,6 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
         </div>
       </details>
     ))}
-    <a href={to("/pricing")} aria-current={current("/pricing")}>Pricing</a>
   </nav>
   <div class="f-top-end">
     <button class="f-theme" type="button" data-theme-toggle aria-label="Theme">
@@ -68,7 +67,6 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
           ))}
         </details>
       ))}
-      <a href={to("/pricing")}>Pricing</a>
     </nav>
   </div>
 </div>
@@ -217,7 +215,7 @@ body:has(#d-side:popover-open) .f-contents span:last-child {display:inline}
 .f-theme[data-mode="light"] .i-sun, .f-theme[data-mode="dark"] .i-moon, .f-theme[data-mode="system"] .i-sys, .f-theme:not([data-mode]) .i-sun { display: block; }
 
 .f-primary {display:flex;align-items:center;gap:2px}
-.f-primary summary,.f-primary>a,.f-signin,.f-menu,.f-drawer summary,.f-drawer a {
+.f-primary summary,.f-signin,.f-menu,.f-drawer summary,.f-drawer a {
   display:flex;align-items:center;gap:8px;padding:10px 13px;cursor:pointer;color:var(--type);
   font:480 15px/1.35 var(--sans);text-decoration:none;letter-spacing:-.015em;border-radius:5px
 }
@@ -225,7 +223,7 @@ body:has(#d-side:popover-open) .f-contents span:last-child {display:inline}
 .f-top summary::-webkit-details-marker {display:none}
 .f-top summary:after {content:"";width:5px;height:5px;transform:rotate(45deg);border:solid currentColor;border-width:0 1.5px 1.5px 0;margin:-3px 1px 0 2px}
 .f-top details[open]>summary:after {transform:rotate(225deg);margin-top:3px}
-.f-top summary:hover,.f-top details[open]>summary,.f-primary>a:hover,.f-signin:hover,.f-drawer a:hover,.f-group a:hover {background:var(--wash)}
+.f-top summary:hover,.f-top details[open]>summary,.f-signin:hover,.f-drawer a:hover,.f-group a:hover {background:var(--wash)}
 .f-top :is(a,summary)[aria-current] {background:var(--wash);font-weight:580}
 .f-top .f-start {height:40px;padding:0 16px;background:var(--type);color:var(--field);cursor:pointer}
 .f-top .f-start:hover {background:color-mix(in srgb,var(--type) 85%,var(--field))}

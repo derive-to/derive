@@ -65,7 +65,6 @@ const embedded = [
       <div>
         <a class="directory-title" href={to("/")}>Derive Workspace</a>
         {menus[0].sections[0][1].slice(1).map(link => <a href={to(link[1])}>{link[0]}</a>)}
-        <a href={to("/pricing")}>Pricing</a>
       </div>
       {menus.slice(1).map(menu => (
         <div>
