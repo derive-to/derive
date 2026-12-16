@@ -22,8 +22,8 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
   <nav class="f-primary" aria-label="Derive">
     {menus.map(({ label, study, feature, sections }) => (
       <details name="primary">
-        <summary aria-current={docs && label === "Docs" ? "location" : undefined}>{label}</summary>
-        <div class="f-flyout">
+        <summary aria-current={(docs && label === "Docs") || current(feature[1]) ? "location" : undefined}>{label}</summary>
+        <div class:list={["f-flyout", { "f-wide": sections.length === 3 }]}>
           <a class="f-feature" href={to(feature[1])}>
             <FaceStudy study={study} />
             <span>{feature[0]} →</span>
@@ -57,7 +57,7 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
       <a href={to("/learn")}>Get started →</a>
       {menus.map(({label,feature,sections}) => (
         <details name="mobile">
-          <summary aria-current={docs && label === "Docs" ? "location" : undefined}>{label}</summary>
+          <summary aria-current={(docs && label === "Docs") || current(feature[1]) ? "location" : undefined}>{label}</summary>
           <a href={to(feature[1])}>{feature[0]} →</a>
           {sections.map(([title,links]) => (
             <div>
@@ -233,6 +233,7 @@ body:has(#d-side:popover-open) .f-contents span:last-child {display:inline}
   border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);background:var(--panel);
   max-height:calc(100dvh - 96px);overflow:auto;box-sizing:border-box
 }
+.f-flyout.f-wide {width:min(980px,96vw);grid-template-columns:.92fr repeat(3,minmax(0,1fr));gap:10px}
 .f-feature {display:flex;flex-direction:column;align-items:center;justify-content:space-between;background:var(--field);border-radius:7px;padding:18px;color:var(--type);text-decoration:none;font-size:16px;font-weight:550;letter-spacing:-.025em}
 .f-feature .study {height:160px;max-width:200px;margin:auto}
 .f-feature:hover span {text-decoration:underline;text-underline-offset:4px}

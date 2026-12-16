@@ -69,7 +69,9 @@ const embedded = [
       {menus.slice(1).map(menu => (
         <div>
           <a class="directory-title" href={to(menu.feature[1])}>{menu.label}</a>
-          {menu.sections.map(([title,links]) => title === "Read as Markdown"
+          {menu.sections.map(([title,links]) => menu.label === "Use cases"
+            ? <a href={to(title === "Derive Workspace" ? "/use-cases#workspace" : links[0][1])}>{title}</a>
+            : title === "Read as Markdown"
             ? <a href={to("/for-agents#markdown")}>Markdown and indexes</a>
             : links.map(link => <a href={to(link[1])}>{link[0]}</a>))}
         </div>
