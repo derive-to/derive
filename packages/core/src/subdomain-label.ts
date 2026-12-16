@@ -15,6 +15,7 @@ export const RESERVED_LABELS: ReadonlySet<string> = new Set([
   "app",
   "api",
   "raw",
+  "raw-v2",
   "admin",
   "dashboard",
   "settings",
