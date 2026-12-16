@@ -1,0 +1,154 @@
+---
+import {
+  developerGuides,
+  documentation,
+  menus,
+  products,
+  siteLink,
+  workspaceLinks,
+} from "../lib/navigation"
+import FaceStudy from "./FaceStudy.astro"
+
+const to = (href: string) => siteLink(Astro.site, href)
+const mobileProducts = [
+  ["Workspace", "grid", "Share work with your team"],
+  ["Dashboards", "plot", "Embed interactive charts"],
+  ["Artifacts", "templates", "Embed AI report review"],
+] as const
+---
+<nav id="site-menu" popover="auto" aria-label="Menu">
+  <div class="sections" role="tablist" aria-label="Menu sections" hidden>
+    {menus.map(({label, study}, i) => (
+      <button type="button" role="tab" id={`menu-tab-${study}`} aria-controls={`menu-links-${study}`}
+        aria-selected={i === 0} tabindex={i === 0 ? 0 : -1}>{label}</button>
+    ))}
+  </div>
+  {menus.map(({label, study, feature, sections}) => (
+    <div role="tabpanel" id={`menu-links-${study}`} aria-labelledby={`menu-tab-${study}`}>
+      {label === "Products" ? (
+        <>
+          {mobileProducts.map(([key, mark, description]) => {
+            const [name, href] = products[key]
+            return (
+              <div class="product">
+                <a href={to(href)}>
+                  <span class="mark"><FaceStudy study={mark} /></span>
+                  <span><strong>{name}</strong><small>{description}</small></span>
+                </a>
+                <a class="docs-link" href={to(documentation[key])} aria-label={`Docs for ${name}`}>Docs</a>
+              </div>
+            )
+          })}
+          <div class="group">
+            <p>Workspace features</p>
+            {workspaceLinks.map(([title,href]) => <a href={to(href)}>{title}</a>)}
+          </div>
+          <a class="feature" href={to(developerGuides[1])}>{developerGuides[0]} <span aria-hidden="true">→</span></a>
+        </>
+      ) : (
+        <>
+          <a class="feature" href={to(feature[1])}>{feature[0]} <span aria-hidden="true">→</span></a>
+          {sections.map(([title,links]) => (
+            <div class="group">
+              <p>{title}</p>
+              {links.map(link => <a href={to(link[1])}>{link[0]}</a>)}
+            </div>
+          ))}
+        </>
+      )}
+    </div>
+  ))}
+  <div class="start"><a href={to(menus[0].feature[1])}>Get started <span aria-hidden="true">→</span></a></div>
+</nav>
+<script is:inline>
+(() => {
+  const drawer = document.getElementById("site-menu")
+  const trigger = document.querySelector(".f-menu")
+  const bar = drawer.querySelector('[role="tablist"]')
+  const tabs = [...bar.querySelectorAll("button")]
+  const select = tab => {
+    for (const item of tabs) {
+      const active = item === tab
+      item.setAttribute("aria-selected", String(active))
+      item.tabIndex = active ? 0 : -1
+      document.getElementById(item.getAttribute("aria-controls")).hidden = !active
+    }
+    drawer.scrollTop = 0
+  }
+  for (const [index, tab] of tabs.entries()) {
+    tab.addEventListener("click", () => select(tab))
+    tab.addEventListener("keydown", event => {
+      const next = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: tabs.length - 1 }[event.key]
+      if (next === undefined) return
+      event.preventDefault()
+      const target = tabs[(next + tabs.length) % tabs.length]
+      select(target)
+      target.focus()
+    })
+  }
+  drawer.addEventListener("toggle", () => {
+    const open = drawer.matches(":popover-open")
+    trigger.setAttribute("aria-label", open ? "Close menu" : "Menu")
+    if (!open) select(tabs[0])
+  })
+  drawer.addEventListener("focusout", event => {
+    if (event.relatedTarget && event.relatedTarget !== trigger && !drawer.contains(event.relatedTarget))
+      drawer.hidePopover()
+  })
+  drawer.addEventListener("click", event => {
+    if (event.target.closest("a")) drawer.hidePopover()
+  })
+  select(tabs[0])
+  bar.hidden = false
+})()
+</script>
+<style>
+#site-menu {
+  --gutter:clamp(16px,5vw,26px);
+  position:fixed;inset:var(--derive-bar) 0 auto auto;margin:0;padding:0;
+  width:min(100%,480px);height:calc(100dvh - var(--derive-bar));max-height:none;
+  box-sizing:border-box;overflow-y:auto;overscroll-behavior:contain;scroll-padding-top:54px;
+  background:var(--field);color:var(--type);border:0;border-top:1px solid var(--line);
+  box-shadow:var(--shadow);font:450 16px/1.35 var(--sans);letter-spacing:-.015em
+}
+#site-menu:popover-open {display:flex;flex-direction:column}
+#site-menu::backdrop {inset:var(--derive-bar) 0 0;background:rgb(10 12 17 / 32%)}
+.sections:not([hidden]) {
+  display:flex;justify-content:space-between;position:sticky;top:0;z-index:1;
+  padding:0 var(--gutter);border-bottom:1px solid var(--line);background:var(--field)
+}
+.sections button {
+  min-height:52px;padding:0;border:0;color:inherit;background:none;cursor:pointer;
+  font:500 clamp(13px,3.8vw,16px)/1 var(--sans);letter-spacing:-.015em
+}
+.sections button[aria-selected="true"] {font-weight:630;box-shadow:inset 0 -2px var(--study-ink)}
+[role="tabpanel"] {padding:0 var(--gutter) 12px;flex:none}
+a {display:flex;align-items:center;min-height:46px;color:inherit;text-decoration:none}
+@media(hover:hover){a:hover {text-decoration:underline;text-underline-offset:4px}}
+a:active {opacity:.7}
+.product {display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--line)}
+.product>a:first-child {flex:1;gap:14px;padding-block:18px}
+.mark {display:grid;place-items:center;flex:none;width:50px;height:50px;overflow:hidden;border-radius:6px;background:var(--vermilion);color:var(--carbon)}
+.mark :global(svg) {width:100%;color:inherit}
+.mark :global(.study-templates) {transform:scale(1.3);stroke-width:2.5}
+.product:nth-child(2) .mark {background:var(--cobalt);color:white}
+.product:nth-child(3) .mark {background:#ffdf6d;color:#212683}
+strong {display:block;font:400 clamp(19px,5.5vw,24px)/1.12 Georgia,serif;letter-spacing:-.035em}
+small {display:block;margin-top:5px;color:color-mix(in srgb,var(--type) 73%,var(--field));font:400 14px/1.35 var(--sans)}
+.docs-link {justify-content:center;min-width:48px;font-size:14px;color:var(--study-ink);font-weight:560}
+.group p {margin:0;padding:18px 0 5px;font:590 14px/1.4 var(--sans);color:var(--study-ink)}
+.group+.group {border-top:1px solid var(--line);margin-top:8px}
+.group a,.feature {justify-content:space-between}
+.group a::after {content:"";width:6px;height:6px;border:solid currentColor;border-width:1.5px 1.5px 0 0;transform:rotate(45deg);margin-right:5px;opacity:.65}
+.feature {border-bottom:1px solid var(--line);min-height:58px;font-weight:570}
+.group+.feature {border-top:1px solid var(--line);border-bottom:0;margin-top:8px}
+.start {margin-top:auto;padding:12px var(--gutter) calc(16px + env(safe-area-inset-bottom))}
+.start a {justify-content:center;gap:10px;border-radius:6px;background:var(--type);color:var(--field);font-weight:560}
+@media(min-width:511px){.start{display:none}}
+@media(max-width:360px){
+  .product>a:first-child {gap:10px;padding-block:14px}
+  .mark {width:38px;height:38px}
+  .product {gap:6px}
+  small {font-size:13px}
+}
+</style>
