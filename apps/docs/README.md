@@ -55,7 +55,8 @@ documentation origin.
 
 ## Shared navigation
 
-The public site supplies the header, footer, theme, and docs switcher in
+The public site supplies the header, footer, theme, docs switcher and guide layout in
 `src/shared`. Keep the copy in Git so local builds need no network access.
 Change these components on the site and run its `scripts/sync-docs-navigation.mjs`
-with the path to this package. Keep Workspace tools in `src/components/Header.astro`.
+with the path to this package. Add Workspace links to the `resources` slot of
+`DocsFrame` in `src/layouts/DocsLayout.astro`. Keep local search in `src/components/Search.astro`.
