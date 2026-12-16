@@ -362,7 +362,7 @@ summary:focus-visible,
 }
 
 .home-section.start-section {padding-top:0;border-top:0}
-.start-section p a {text-decoration:underline;text-underline-offset:3px}
+.start-section p a {color:var(--study-ink);text-decoration:underline;text-underline-offset:3px}
 .start-list {
   padding: 0;
   margin: 1.75rem 0 0;

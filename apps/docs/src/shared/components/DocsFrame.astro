@@ -189,7 +189,8 @@ const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
       bar.className = "d-code-bar"
       bar.textContent = pre.dataset.language || "Code"
       pre.replaceWith(block)
-      block.append(bar, pre)
+      block.appendChild(bar)
+      block.appendChild(pre)
     }
     bar.setAttribute("data-pagefind-ignore", "")
     const button = document.createElement("button")
@@ -198,7 +199,7 @@ const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
     button.textContent = "Copy"
     button.setAttribute("aria-label", "Copy code")
     button.setAttribute("aria-live", "polite")
-    bar.append(button)
+    bar.appendChild(button)
     button.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(pre.textContent ?? "")
