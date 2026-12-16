@@ -24,19 +24,21 @@ const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
 ---
 <nav class="docs-navigation" id="d-side" aria-label="Guides" data-pagefind-ignore>
   {sections.map((section) => (
-    <div class="guide-group">
+    <details class="guide-group" open>
+      <summary>{section.title}</summary>
       <p>{section.title}</p>
       <ul role="list">
         {section.pages.map((item) => (
           <li><a href={item.href} aria-current={item.href === current ? "page" : undefined}>{item.title}</a></li>
         ))}
       </ul>
-    </div>
+    </details>
   ))}
-  <div class="guide-group">
+  <details class="guide-group" open>
+    <summary>Resources</summary>
     <p>Resources</p>
     <slot name="resources" />
-  </div>
+  </details>
 </nav>
 <div class="docs-frame">
   <header class="guide-head">
@@ -85,6 +87,7 @@ const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
   background:var(--field);color:var(--type);border:0;border-right:1px solid var(--guide-line);
   scrollbar-width:thin;
 }
+.guide-group summary {display:none}
 .guide-group + .guide-group {margin-top:24px}
 .guide-group p,.guide-outline p {margin:0 0 4px;font:600 13px/21px var(--sans);color:var(--type)}
 .guide-group p {padding:0 8px}
@@ -135,10 +138,34 @@ const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
 @media(max-width:860px) {
   :global(.docs-main),:global(.docs-main + .f-foot) {margin-left:0}
   .docs-frame {padding:28px 16px 48px}
-  .docs-navigation {width:min(300px,86vw)}
-  .docs-navigation:not([popover]) {position:static;width:100%;border:none}
-  .docs-navigation::backdrop {inset:var(--derive-header) 0 0;background:rgb(10 12 17 / 40%)}
-  .docs-navigation :global(a) {padding-block:11px}
+  .docs-navigation {
+    inset:var(--derive-header) 0 auto auto;width:min(100%,480px);
+    height:calc(100dvh - var(--derive-header));max-width:none;border:none;
+    padding:0 16px calc(24px + env(safe-area-inset-bottom));box-shadow:-1px 0 var(--guide-line)
+  }
+  /* Keep the long index out of the article layout while the module loads. */
+  @media (scripting:enabled) {
+    .docs-navigation:not([popover]) {display:none}
+  }
+  @media (scripting:none) {
+    .docs-navigation {position:static;width:100%;height:auto}
+  }
+  .docs-navigation::backdrop {inset:var(--derive-header) 0 0;background:rgb(10 12 17 / 32%)}
+  .guide-group + .guide-group {margin:0;border-top:1px solid var(--guide-line)}
+  .guide-group[open] {padding-bottom:8px}
+  .guide-group p {display:none}
+  .guide-group summary {
+    display:flex;align-items:center;justify-content:space-between;min-height:50px;
+    font:580 16px/1.4 var(--sans);padding:0 6px;cursor:pointer;list-style:none
+  }
+  .guide-group summary::-webkit-details-marker {display:none}
+  .guide-group summary::after {
+    content:"";width:7px;height:7px;border:solid currentColor;border-width:0 1.5px 1.5px 0;
+    transform:rotate(45deg);margin:-4px 4px 0 12px
+  }
+  .guide-group[open] summary::after {transform:rotate(225deg);margin-top:4px}
+  .docs-navigation :global(a) {padding:11px 16px;font:400 15px/22px var(--sans)}
+  .docs-navigation :global(a[aria-current]) {box-shadow:inset 3px 0 var(--study-ink);font-weight:580}
   .guide-head h1 {font-size:28px}
 }
 @media(max-width:520px) {
@@ -218,19 +245,32 @@ const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
   const sidebar = document.getElementById("d-side")
   if (sidebar) {
     const mobile = matchMedia("(max-width: 860px)")
+    const groups = [...sidebar.querySelectorAll<HTMLDetailsElement>(".guide-group")]
+    const active = sidebar.querySelector<HTMLElement>('[aria-current="page"]')
+    const current = active?.closest("details")
     const revealCurrent = () => {
-      const active = sidebar.querySelector<HTMLElement>('[aria-current="page"]')
       if (!active || !sidebar.clientHeight) return
-      if (active.offsetTop + active.offsetHeight > sidebar.clientHeight)
+      if (current) current.open = true
+      if (active.offsetTop < sidebar.scrollTop ||
+          active.offsetTop + active.offsetHeight > sidebar.scrollTop + sidebar.clientHeight)
         sidebar.scrollTop = active.offsetTop - sidebar.clientHeight / 2
     }
     const layout = () => {
       if (mobile.matches) sidebar.popover = "auto"
       else sidebar.removeAttribute("popover")
+      // Keep the current chapter and the next reading step in view on phones.
+      const start = current ? groups.indexOf(current) : 0
+      groups.forEach((group, index) => {
+        group.open = !mobile.matches || index === start || index === start + 1
+      })
       revealCurrent()
     }
     mobile.addEventListener("change", layout)
     sidebar.addEventListener("toggle", revealCurrent)
+    sidebar.addEventListener("click", (event) => {
+      if (event.target instanceof Element && event.target.closest("a") && sidebar.matches(":popover-open"))
+        sidebar.hidePopover()
+    })
     layout()
   }
   const outline = document.querySelector(".guide-outline")
