@@ -14,23 +14,18 @@
   const ORDER = ["dark", "light", "system"]
   const sysLight = matchMedia("(prefers-color-scheme: light)")
   const button = document.querySelector("[data-theme-toggle]")
-  const favicons = document.querySelectorAll("[data-theme-favicon]")
 
   // Search crawlers see the dark default hrefs in the document. Browsers swap
   // to the white variants only when their own chrome is dark; the site's stored
   // theme is intentionally irrelevant to the tab-strip contrast.
   const applyFavicons = () => {
-    for (const icon of favicons) {
-      const lightHref = icon.getAttribute("href")
-      const darkHref = icon.getAttribute("data-dark-href")
-      if (lightHref && !icon.getAttribute("data-light-href"))
-        icon.setAttribute("data-light-href", lightHref)
-      icon.setAttribute(
-        "href",
-        sysLight.matches
-          ? (icon.getAttribute("data-light-href") ?? lightHref)
-          : (darkHref ?? lightHref),
-      )
+    // The site serves icons under /site. Workspace serves them at the root.
+    for (const base of ["/site/favicon", "/favicon"]) {
+      for (const format of ["svg", "png"]) {
+        const dark = `${base}-dark.${format}`
+        const icon = document.querySelector(`link[data-theme-favicon][data-dark-href="${dark}"]`)
+        icon?.setAttribute("href", sysLight.matches ? `${base}.${format}` : dark)
+      }
     }
   }
 
