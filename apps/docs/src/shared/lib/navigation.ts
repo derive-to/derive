@@ -11,6 +11,33 @@ export const siteLink = (site: URL | undefined, href: string) => {
   return href.startsWith("/") ? `https://derive.to${href}` : href
 }
 
+export const useCases = [
+  [
+    "Derive Workspace",
+    [
+      ["Sales proposals", "/use-cases#sales", "Keep quotes up to date"],
+      ["Email review", "/use-cases#review", "Check claims before sending"],
+      ["Engineering briefs", "/use-cases#reuse", "Reuse a technical decision"],
+    ],
+  ],
+  [
+    "Derive Dashboards",
+    [
+      ["Customer analytics", "/use-cases#analytics", "Embed a support dashboard"],
+      ["Self-service charts", "/use-cases#builder", "Let customers build a chart"],
+      ["Live reports", "/use-cases#live-reports", "Show each reader their data"],
+    ],
+  ],
+  [
+    "Derive Artifacts",
+    [
+      ["AI report review", "/use-cases#reports", "Comment inside your app"],
+      ["Agent revisions", "/use-cases#revisions", "Keep a history of edits"],
+      ["Team votes", "/use-cases#votes", "Collect one vote per reader"],
+    ],
+  ],
+] as const
+
 export const menus = [
   {
     label: "Products",
@@ -41,24 +68,7 @@ export const menus = [
     label: "Use cases",
     study: "templates",
     feature: ["All use cases", "/use-cases"],
-    sections: [
-      [
-        "For your team",
-        [
-          ["Sales proposals", "/use-cases#sales", "Keep quotes up to date"],
-          ["Email review", "/use-cases#review", "Catch errors before sending"],
-          ["Engineering briefs", "/use-cases#reuse", "Reuse a technical decision"],
-        ],
-      ],
-      [
-        "For developers",
-        [
-          ["Customer analytics", "/use-cases#analytics", "Give each customer their own data"],
-          ["Report review", "/use-cases#reports", "Review AI drafts inside your app"],
-          ["Live reports", "/dashboards/docs/reports/live", "Keep numbers up to date"],
-        ],
-      ],
-    ],
+    sections: useCases,
   },
   {
     label: "For agents",
