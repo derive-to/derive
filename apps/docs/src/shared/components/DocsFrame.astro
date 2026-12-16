@@ -1,0 +1,263 @@
+---
+import MarkdownActions from "./MarkdownActions.astro"
+
+interface Link {
+  title: string
+  href: string
+}
+interface Props {
+  sections: { title: string; pages: Link[] }[]
+  current: string
+  headings: { depth: number; slug: string; text: string }[]
+  title: string
+  description: string
+  markdown?: string
+}
+
+const { sections, current, headings, title, description, markdown }: Props = Astro.props
+const group = sections.find((section) => section.pages.some((item) => item.href === current))
+const pages = sections.flatMap((section) => section.pages)
+const index = pages.findIndex((page) => page.href === current)
+const previous = pages[index - 1]
+const next = index < 0 ? undefined : pages[index + 1]
+const toc = headings.filter(({ depth }) => depth === 2 || depth === 3)
+---
+<nav class="docs-navigation" id="d-side" aria-label="Guides" data-pagefind-ignore>
+  {sections.map((section) => (
+    <div class="guide-group">
+      <p>{section.title}</p>
+      <ul role="list">
+        {section.pages.map((item) => (
+          <li><a href={item.href} aria-current={item.href === current ? "page" : undefined}>{item.title}</a></li>
+        ))}
+      </ul>
+    </div>
+  ))}
+  <div class="guide-group">
+    <p>Resources</p>
+    <slot name="resources" />
+  </div>
+</nav>
+<div class="docs-frame">
+  <header class="guide-head">
+    <div class="guide-tools">
+      <span data-pagefind-meta="section">{group?.title ?? "Documentation"}</span>
+      {markdown && <MarkdownActions href={markdown} />}
+    </div>
+    <h1 data-pagefind-meta="title">{title}</h1>
+    <p>{description}</p>
+  </header>
+  {toc.length > 0 && (
+    <nav class="guide-outline" aria-label="On this page" data-pagefind-ignore>
+      <p>On this page</p>
+      <button type="button" aria-controls="outline-links" aria-expanded="false">On this page</button>
+      <ul id="outline-links" role="list">
+        {toc.map(({depth, slug, text}) => (
+          <li data-depth={depth}><a href={`#${slug}`}>{text}</a></li>
+        ))}
+      </ul>
+    </nav>
+  )}
+  <article class="guide-body">
+    <slot />
+    {(previous || next) && (
+      <nav class="guide-pages" aria-label="Documentation pages" data-pagefind-ignore>
+        {previous && <a href={previous.href} rel="prev"><span>Previous</span>{previous.title}</a>}
+        {next && <a href={next.href} rel="next"><span>Next</span>{next.title}</a>}
+      </nav>
+    )}
+  </article>
+</div>
+<style>
+:global(html:has(.docs-main)) {scroll-padding-top:calc(var(--derive-header) + 24px)}
+:global(.docs-main),:global(.docs-main + .f-foot) {margin-left:264px}
+:global(.docs-main) {
+  --guide-muted:color-mix(in srgb,var(--type) 68%,var(--field));
+  --guide-line:color-mix(in srgb,var(--type) 15%,var(--field));
+  --guide-wash:color-mix(in srgb,var(--type) 7%,var(--field));
+  min-height:calc(100dvh - var(--derive-header));outline:none;
+  color:var(--type);font:400 16px/1.65 var(--sans);letter-spacing:normal;
+}
+.docs-navigation {
+  position:fixed;inset:var(--derive-header) auto 0 0;z-index:20;
+  width:264px;height:auto;max-height:none;box-sizing:border-box;
+  padding:24px 12px 48px 20px;margin:0;overflow-y:auto;overscroll-behavior:contain;
+  background:var(--field);color:var(--type);border:0;border-right:1px solid var(--guide-line);
+  scrollbar-width:thin;
+}
+.guide-group + .guide-group {margin-top:24px}
+.guide-group p,.guide-outline p {margin:0 0 4px;font:600 13px/21px var(--sans);color:var(--type)}
+.guide-group p {padding:0 8px}
+.docs-navigation ul,.guide-outline ul {margin:0;padding:0;list-style:none}
+.docs-navigation :global(a),.guide-outline a {display:block;color:var(--guide-muted);text-decoration:none}
+.docs-navigation :global(a) {padding:5px 8px;border-radius:4px;font:400 14px/20px var(--sans)}
+.docs-navigation :global(a):hover,.guide-outline a:hover {color:var(--type);text-decoration:underline;text-underline-offset:3px}
+.docs-navigation :global(a[aria-current]) {background:var(--guide-wash);font-weight:500;color:var(--type)}
+.docs-frame {
+  display:grid;grid-template-columns:minmax(0,720px) 216px;
+  grid-template-areas:"head outline" "body outline";justify-content:center;
+  gap:32px 56px;padding:40px 32px 64px;
+}
+.guide-head {grid-area:head;padding-bottom:24px;border-bottom:1px solid var(--guide-line)}
+.guide-tools {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 16px;
+  min-height:28px;margin-bottom:4px;color:var(--guide-muted);font:400 13px/1.4 var(--sans)}
+.guide-head h1 {margin:0;font:600 32px/1.15 var(--sans);letter-spacing:-.022em;color:var(--type);text-wrap:balance}
+.guide-head p {margin:12px 0 0;font:400 18px/1.5 var(--sans);color:var(--guide-muted);text-wrap:pretty}
+.guide-body {grid-area:body;min-width:0}
+.guide-outline {
+  grid-area:outline;position:sticky;top:calc(var(--derive-header) + 40px);
+  align-self:start;max-height:calc(100dvh - var(--derive-header) - 80px);
+  overflow-y:auto;scrollbar-width:thin
+}
+.guide-outline ul {border-left:1px solid var(--guide-line)}
+.guide-outline a {margin-left:-1px;padding:4px 0 4px 12px;border-left:1px solid transparent;font:400 13px/18px var(--sans)}
+.guide-outline li[data-depth="3"] a {padding-left:24px}
+.guide-outline a[aria-current] {color:var(--type);border-left-color:var(--type)}
+.guide-outline button {display:none}
+.guide-pages {display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:64px}
+.guide-pages a {padding:12px 16px;border:1px solid var(--guide-line);border-radius:4px;text-decoration:none;color:var(--type);font:600 14px/1.5 var(--sans)}
+.guide-pages a:hover {border-color:var(--type)}
+.guide-pages span {display:block;font:400 12px/1.6 var(--sans);color:var(--guide-muted)}
+.guide-pages [rel="next"] {text-align:right;grid-column:2}
+:is(.docs-navigation,.guide-outline,.guide-pages) :focus-visible {outline:2px solid var(--study-ink);outline-offset:-2px}
+@media(max-width:1180px) {
+  .docs-frame {grid-template-columns:minmax(0,720px);grid-template-areas:"head" "body";row-gap:24px}
+  .docs-frame:has(.guide-outline) {grid-template-areas:"head" "outline" "body";row-gap:16px}
+  .guide-outline {position:static;max-height:none;border-bottom:1px solid var(--guide-line);padding-bottom:16px}
+  .guide-outline p {display:none}
+  .guide-outline button {display:flex;align-items:center;justify-content:space-between;width:100%;padding:8px 2px;
+    background:none;border:0;color:var(--type);font:500 14px/20px var(--sans);cursor:pointer}
+  .guide-outline button::after {content:"";width:6px;height:6px;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-right:4px}
+  .guide-outline button[aria-expanded="true"]::after {transform:rotate(225deg)}
+  .guide-outline button[aria-expanded="false"] + ul {display:none}
+  .guide-outline a {padding-block:9px;font-size:14px}
+}
+@media(max-width:860px) {
+  :global(.docs-main),:global(.docs-main + .f-foot) {margin-left:0}
+  .docs-frame {padding:28px 16px 48px}
+  .docs-navigation {width:min(300px,86vw)}
+  .docs-navigation:not([popover]) {position:static;width:100%;border:none}
+  .docs-navigation::backdrop {inset:var(--derive-header) 0 0;background:rgb(10 12 17 / 40%)}
+  .docs-navigation :global(a) {padding-block:11px}
+  .guide-head h1 {font-size:28px}
+}
+@media(max-width:520px) {
+  .guide-tools {align-items:flex-start;flex-direction:column;gap:0}
+  .guide-pages {grid-template-columns:1fr}
+  .guide-pages [rel="next"] {grid-column:1}
+}
+</style>
+<style is:global>
+.guide-body :is(.docs-content,.artifact-guide,.d-md,.home-section-header) > h2 {
+  margin:48px 0 0;font:600 22px/1.3 var(--sans);letter-spacing:-.014em;color:var(--type);text-wrap:balance
+}
+.guide-body :is(.docs-content,.artifact-guide,.d-md,.home-section-header) > h2:first-child {margin-top:0}
+.guide-body .home-section-header > .section-eyebrow + h2 {margin-top:14px}
+.guide-body :not(pre) > code:not(.d-live *) {
+  padding:1px 5px;border:1px solid var(--guide-line);border-radius:4px;
+  background:var(--guide-wash);font:400 .86em/1.4 var(--mono);overflow-wrap:anywhere
+}
+:where(.guide-body) .d-code {margin-top:20px;border-radius:6px;overflow:hidden;background:#24292e;color:#e1e4e8}
+.guide-body .d-code-bar {
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  padding:5px 8px 5px 16px;border-bottom:1px solid #ffffff24;
+  font:400 13px/1.4 var(--mono);overflow-wrap:anywhere
+}
+.guide-body .d-copy {
+  cursor:pointer;color:inherit;border:1px solid #ffffff40;background:transparent;border-radius:4px;
+  font:500 13px/1.4 var(--sans);padding:5px 10px;white-space:nowrap
+}
+.guide-body .d-copy:hover,.guide-body .d-copy:focus-visible {background:#ffffff18}
+.guide-body pre:not(.d-live *) {
+  margin:0;padding:14px 16px;overflow:auto;border-radius:0;tab-size:2;scrollbar-width:thin;
+  font:400 13px/1.7 var(--mono);font-variant-ligatures:none;letter-spacing:0;outline-offset:-2px
+}
+.guide-body pre code {font:inherit}
+/* Keep a solid background behind wrapped Shiki tokens, including marked lines. */
+.guide-body pre.github-dark .line {background:#24292e}
+.guide-body pre.github-dark .line.is-marked {background:#2b3035;box-shadow:-4px 0 #ffb391}
+.guide-body pre.github-dark .line span {background-color:inherit}
+.guide-body pre.github-dark span[style*="color:#6a737d" i] {color:#aab6c3!important}
+.guide-body .quickstart-terminal .d-code {margin:0;border-radius:0}
+@media(max-width:720px){
+  .guide-body pre:not(.d-live *),.guide-body pre code {white-space:pre-wrap;overflow-wrap:anywhere}
+}
+</style>
+<script>
+  for (const pre of document.querySelectorAll<HTMLPreElement>(".guide-body pre:not(.d-live *)")) {
+    let bar = pre.parentElement?.querySelector<HTMLElement>(":scope > .d-code-bar")
+    if (!bar) {
+      const block = document.createElement("div")
+      block.className = "d-code"
+      bar = document.createElement("div")
+      bar.className = "d-code-bar"
+      bar.textContent = pre.dataset.language || "Code"
+      pre.replaceWith(block)
+      block.appendChild(bar)
+      block.appendChild(pre)
+    }
+    bar.setAttribute("data-pagefind-ignore", "")
+    const button = document.createElement("button")
+    button.type = "button"
+    button.className = "d-copy"
+    button.textContent = "Copy"
+    button.setAttribute("aria-label", "Copy code")
+    button.setAttribute("aria-live", "polite")
+    bar.appendChild(button)
+    button.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(pre.textContent ?? "")
+        button.textContent = "Copied"
+      } catch {
+        button.textContent = "Copy failed"
+      }
+      setTimeout(() => { button.textContent = "Copy" }, 1600)
+    })
+  }
+
+  const sidebar = document.getElementById("d-side")
+  if (sidebar) {
+    const mobile = matchMedia("(max-width: 860px)")
+    const revealCurrent = () => {
+      const active = sidebar.querySelector<HTMLElement>('[aria-current="page"]')
+      if (!active || !sidebar.clientHeight) return
+      if (active.offsetTop + active.offsetHeight > sidebar.clientHeight)
+        sidebar.scrollTop = active.offsetTop - sidebar.clientHeight / 2
+    }
+    const layout = () => {
+      if (mobile.matches) sidebar.popover = "auto"
+      else sidebar.removeAttribute("popover")
+      revealCurrent()
+    }
+    mobile.addEventListener("change", layout)
+    sidebar.addEventListener("toggle", revealCurrent)
+    layout()
+  }
+  const outline = document.querySelector(".guide-outline")
+  if (outline) {
+    const button = outline.querySelector("button")
+    button?.addEventListener("click", () => {
+      button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"))
+    })
+    const anchors = [...outline.querySelectorAll("a")].flatMap((link) => {
+      const heading = document.getElementById(decodeURIComponent(link.hash.slice(1)))
+      return heading ? [{ link, heading }] : []
+    })
+    const header = document.querySelector(".site-header")
+    let active: HTMLAnchorElement | undefined
+    const mark = () => {
+      const line = (header?.getBoundingClientRect().bottom ?? 0) + 32
+      let current = anchors[0]?.link
+      for (const item of anchors) {
+        if (item.heading.getBoundingClientRect().top <= line) current = item.link
+      }
+      if (current === active) return
+      active?.removeAttribute("aria-current")
+      active = current
+      active?.setAttribute("aria-current", "location")
+    }
+    addEventListener("scroll", mark, { passive: true })
+    addEventListener("resize", mark)
+    mark()
+  }
+</script>

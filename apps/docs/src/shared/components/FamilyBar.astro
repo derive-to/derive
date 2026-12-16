@@ -1,0 +1,264 @@
+---
+import { GLYPH } from "../lib/glyph"
+import { documentation, menus, siteLink } from "../lib/navigation"
+import FaceStudy from "./FaceStudy.astro"
+
+const to = (href: string) => siteLink(Astro.site, href)
+
+interface Props {
+  docs?: keyof typeof documentation
+  current: string
+  signin: string
+}
+const { signin, docs } = Astro.props
+const current = (href: string) => (href === Astro.props.current ? "page" : undefined)
+---
+<header class="site-header" data-sticky={docs ? "" : undefined} data-pagefind-ignore>
+<div class="f-top">
+  <a class="f-brand" href={to("/")} aria-label="Derive, home">
+    <span class="f-mark"><svg width="13" height="17" viewBox="0 0 620 824" fill="none" aria-hidden="true"><path d={GLYPH} fill="currentColor"/></svg></span>
+    <span>Derive</span>
+  </a>
+  <nav class="f-primary" aria-label="Derive">
+    {menus.map(({ label, study, feature, sections }) => (
+      <details name="primary">
+        <summary aria-current={docs && label === "Docs" ? "location" : undefined}>{label}</summary>
+        <div class="f-flyout">
+          <a class="f-feature" href={to(feature[1])}>
+            <FaceStudy study={study} />
+            <span>{feature[0]} →</span>
+          </a>
+          {sections.map(([title, links]) => (
+            <div class="f-group">
+              <span>{title}</span>
+              {links.map(link => (
+                <a href={to(link[1])} aria-current={current(link[1])}>
+                  {link[0]}{link.length === 3 && <small>{link[2]}</small>}
+                </a>
+              ))}
+            </div>
+          ))}
+        </div>
+      </details>
+    ))}
+  </nav>
+  <div class="f-top-end">
+    <button class="f-theme" type="button" data-theme-toggle aria-label="Theme">
+			<svg class="i-sun" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="3" stroke="currentColor" stroke-width="1.3"/><path d="M7 .8v1.7M7 11.5v1.7M.8 7h1.7M11.5 7h1.7M2.6 2.6l1.2 1.2M10.2 10.2l1.2 1.2M11.4 2.6l-1.2 1.2M3.8 10.2l-1.2 1.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+			<svg class="i-moon" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><path d="M11.8 8.6A5.2 5.2 0 1 1 5.4 2.2a4.2 4.2 0 0 0 6.4 6.4Z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+			<svg class="i-sys" width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="7" cy="7" r="5.4" stroke="currentColor" stroke-width="1.3"/><path d="M7 1.6v10.8A5.4 5.4 0 0 0 7 1.6Z" fill="currentColor"/></svg>
+		</button>
+    <a class="f-signin" href={to(`/login?src=${signin}`)}>Sign in</a>
+    <a class="f-start" href={to("/learn")}>Get started <span aria-hidden="true">→</span></a>
+    <button class="f-menu" type="button" popovertarget="site-menu" aria-label="Menu">
+      <svg width="21" height="18" viewBox="0 0 21 18" aria-hidden="true"><path stroke="currentColor" stroke-width="1.6" d="M1 4h19M1 10h19M1 16h19"/></svg>
+    </button>
+    <nav id="site-menu" popover="auto" class="f-drawer" aria-label="Menu">
+      <a href={to("/learn")}>Get started →</a>
+      {menus.map(({label,feature,sections}) => (
+        <details name="mobile">
+          <summary aria-current={docs && label === "Docs" ? "location" : undefined}>{label}</summary>
+          <a href={to(feature[1])}>{feature[0]} →</a>
+          {sections.map(([title,links]) => (
+            <div>
+              <span>{title}</span>
+              {links.map(link => <a href={to(link[1])}>{link[0]}</a>)}
+            </div>
+          ))}
+        </details>
+      ))}
+    </nav>
+  </div>
+</div>
+{docs && (
+  <div class="f-docs">
+    <div class="f-docs-inner">
+      <nav aria-label="Documentation">
+        <span>Docs</span>
+        {Object.entries(documentation).map(([label, href]) => (
+          <a href={to(href)} aria-current={docs === label ? "location" : undefined}>{label}</a>
+        ))}
+      </nav>
+      <div class="f-tools">
+        <slot />
+        <button type="button" class="f-search" data-search-open aria-haspopup="dialog" aria-label={`Search ${docs}`}>
+          <svg width="15" height="15" viewBox="0 0 14 14" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.2" stroke="currentColor" stroke-width="1.4"/><path d="m9.2 9.2 3.3 3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+          <span>Search {docs}</span><kbd aria-hidden="true">/</kbd>
+        </button>
+        <button class="f-contents" type="button" popovertarget="d-side" data-nav-toggle>
+          <span>Guides</span><span>Close</span>
+        </button>
+      </div>
+    </div>
+  </div>
+)}
+</header>
+<script is:inline>
+(() => {
+  const nav = document.querySelector(".f-primary")
+  const drawer = document.getElementById("site-menu")
+  const search = document.querySelector(".f-search")
+  if (search) document.addEventListener("keydown", event => {
+    if (event.target.closest("input,textarea,select,[contenteditable=true]")) return
+    if (event.key === "/" || (event.key.toLowerCase() === "k" && (event.ctrlKey || event.metaKey))) {
+      event.preventDefault()
+      close()
+      search.click()
+    }
+  })
+  let timer
+  const close = (restore = false) => {
+    clearTimeout(timer)
+    const open = nav.querySelector("details[open]")
+    if (!open) return
+    open.open = false
+    if (restore) open.querySelector("summary").focus()
+  }
+  for (const group of nav.querySelectorAll("details")) {
+    let hovered = false
+    group.addEventListener("pointerenter", event => {
+      if (event.pointerType !== "mouse") return
+      clearTimeout(timer)
+      timer = setTimeout(() => {
+        if (!group.open) {
+          hovered = true
+          group.open = true
+        }
+      }, 140)
+    })
+    group.addEventListener("pointerleave", () => {
+      clearTimeout(timer)
+      if (!group.matches(":focus-within")) timer = setTimeout(close, 180)
+    })
+    group.querySelector("summary").addEventListener("click", event => {
+      clearTimeout(timer)
+      if (hovered && group.open && event.detail) event.preventDefault()
+      hovered = false
+    })
+  }
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") close(true)
+  })
+  document.addEventListener("focusin", event => {
+    if (!event.target.closest(".f-primary details[open]")) close()
+  })
+  document.addEventListener("click", event => {
+    if (!nav.contains(event.target) || event.target.closest("a")) close()
+    if (drawer.contains(event.target) && event.target.closest("a")) drawer.hidePopover()
+  })
+  matchMedia("(max-width: 1000px)").addEventListener("change", () => {
+    close()
+    drawer.hidePopover()
+  })
+})()
+</script>
+
+<style is:global>
+:root {--derive-bar:76px;--derive-header:calc(var(--derive-bar) + 52px)}
+.site-header {
+  --line:color-mix(in srgb,var(--type) 15%,var(--field));
+  --wash:color-mix(in srgb,var(--type) 8%,transparent);
+  --shadow:0 12px 32px -8px rgb(0 0 0 / 18%);
+  --panel:color-mix(in srgb,var(--field) 96%,white);
+  position:relative;z-index:40;background:var(--field);color:var(--type);
+  font:400 15px/1.4 var(--sans);
+}
+.site-header[data-sticky] {position:sticky;top:0}
+.f-top,.f-docs-inner {
+  display:flex;align-items:center;justify-content:space-between;gap:4px;box-sizing:border-box;
+  max-width:1360px;margin:auto;padding-inline:clamp(20px,6vw,104px)
+}
+.f-top {height:var(--derive-bar);position:relative;z-index:1}
+.f-brand {display:inline-flex;align-items:center;gap:8px;color:var(--type);text-decoration:none;font:600 27px/1 var(--sans);letter-spacing:-.05em}
+.f-mark svg {display:block;width:23px;height:31px}
+.f-top-end {display:flex;align-items:center;gap:12px}
+.f-theme {display:grid;place-items:center;width:38px;height:38px;padding:0;border:0;border-radius:4px;background:none;color:var(--type);cursor:pointer}
+.f-theme:hover {background:var(--wash)}
+.f-theme svg {width:17px;height:17px}
+.f-start {display:inline-flex;align-items:center;gap:8px;font:500 14px/1 var(--sans);border-radius:4px;text-decoration:none;white-space:nowrap}
+.f-feature .study {display:block;width:100%;color:var(--drawing)}
+.f-docs {border-block:1px solid var(--line)}
+.f-docs-inner {height:50px}
+.f-docs nav,.f-tools {display:flex;align-items:center;gap:20px}
+.f-docs nav {height:100%;gap:clamp(16px,2.1vw,32px);font:490 15px/1 var(--sans);letter-spacing:-.015em}
+.f-docs nav span {font:400 20px/1 Georgia,serif;border-right:1px solid var(--line);padding-right:24px}
+.f-docs nav a {height:100%;display:flex;align-items:center;color:color-mix(in srgb,var(--type) 72%,var(--field));text-decoration:none}
+.f-docs nav a:hover,.f-docs nav a[aria-current] {color:var(--type);box-shadow:0 2px var(--study-ink)}
+.f-docs nav a[aria-current] {font-weight:620}
+.f-tools>a {font-size:14px;color:inherit;text-underline-offset:4px}
+.f-search {display:flex;align-items:center;gap:8px;width:min(260px,24vw);height:32px;box-sizing:border-box;padding:0 8px 0 10px;border:1px solid var(--line);border-radius:4px;background:var(--wash);color:var(--type);font:400 13px/1 var(--sans);cursor:pointer}
+.f-search span {flex:1;text-align:left}
+.f-search kbd {padding:3px 5px;font:500 11px/1 var(--mono);border-radius:4px;background:var(--field);border:1px solid var(--line)}
+.f-search:hover {border-color:var(--type)}
+.f-contents {display:none;width:60px;height:36px;padding:0;place-items:center;font:550 13px/1 var(--sans);border:1px solid var(--line);border-radius:5px;background:none;color:var(--type);cursor:pointer}
+.f-contents:hover,body:has(#d-side:popover-open) .f-contents {background:var(--wash)}
+.f-contents span:last-child,body:has(#d-side:popover-open) .f-contents span:first-child {display:none}
+body:has(#d-side:popover-open) .f-contents span:last-child {display:inline}
+@media(max-width:860px){
+  .f-contents {display:grid}
+  .f-search {width:40px;height:40px;padding:0;justify-content:center;border:none;background:none}
+  .f-search :is(span,kbd),.f-tools>a {display:none}
+  .f-tools {gap:0}
+}
+@media(max-width:960px){.f-top,.f-docs-inner{padding-inline:4vw}}
+@media(max-width:760px){
+  :root {--derive-bar:64px}
+  .f-docs nav span {display:none}
+  .f-docs nav {font-size:14px}
+}
+@media(max-width:460px){
+  .f-docs-inner {padding-inline:12px 6px}
+  .f-docs nav {font-size:clamp(12px,3.6vw,14px);gap:clamp(9px,3.6vw,16px)}
+  .f-search {width:clamp(32px,10vw,40px)}
+}
+.f-theme svg { display: none; }
+.f-theme[data-mode="light"] .i-sun, .f-theme[data-mode="dark"] .i-moon, .f-theme[data-mode="system"] .i-sys, .f-theme:not([data-mode]) .i-sun { display: block; }
+
+.f-primary {display:flex;align-items:center;gap:2px}
+.f-primary summary,.f-signin,.f-menu,.f-drawer summary,.f-drawer a {
+  display:flex;align-items:center;gap:8px;padding:10px 13px;cursor:pointer;color:var(--type);
+  font:480 15px/1.35 var(--sans);text-decoration:none;letter-spacing:-.015em;border-radius:5px
+}
+.f-top summary {list-style:none}
+.f-top summary::-webkit-details-marker {display:none}
+.f-top summary:after {content:"";width:5px;height:5px;transform:rotate(45deg);border:solid currentColor;border-width:0 1.5px 1.5px 0;margin:-3px 1px 0 2px}
+.f-top details[open]>summary:after {transform:rotate(225deg);margin-top:3px}
+.f-top summary:hover,.f-top details[open]>summary,.f-signin:hover,.f-drawer a:hover,.f-group a:hover {background:var(--wash)}
+.f-top :is(a,summary)[aria-current] {background:var(--wash);font-weight:580}
+.f-top .f-start {height:40px;padding:0 16px;background:var(--type);color:var(--field);cursor:pointer}
+.f-top .f-start:hover {background:color-mix(in srgb,var(--type) 85%,var(--field))}
+.f-flyout {
+  position:absolute;top:calc(50% + 27px);left:50%;transform:translateX(-50%);width:860px;
+  display:grid;grid-template-columns:1fr 1.14fr 1.16fr;gap:18px;padding:16px;
+  border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);background:var(--panel);
+  max-height:calc(100dvh - 96px);overflow:auto;box-sizing:border-box
+}
+.f-feature {display:flex;flex-direction:column;align-items:center;justify-content:space-between;background:var(--field);border-radius:7px;padding:18px;color:var(--type);text-decoration:none;font-size:16px;font-weight:550;letter-spacing:-.025em}
+.f-feature .study {height:160px;max-width:200px;margin:auto}
+.f-feature:hover span {text-decoration:underline;text-underline-offset:4px}
+.f-group {padding:6px 0}
+.f-group>span {display:block;padding:3px 12px 10px;font:400 19px/1.25 Georgia,serif;letter-spacing:-.025em;color:var(--type)}
+.f-group a {display:block;color:var(--type);text-decoration:none;padding:9px 12px;border-radius:6px;font:530 15px/1.3 var(--sans);letter-spacing:-.015em}
+.f-group small {display:block;margin-top:3px;font:400 13px/1.3 var(--sans);color:color-mix(in srgb,var(--type) 73%,var(--panel))}
+.f-menu {display:none;border:0;background:none}
+.f-drawer {inset:68px 4vw auto auto;margin:0;width:min(92vw,380px);box-sizing:border-box;max-height:calc(100dvh - 90px);background:var(--panel);color:var(--type);padding:10px;border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);overscroll-behavior:contain}
+.f-drawer summary,.f-drawer>a {justify-content:space-between;min-height:44px;box-sizing:border-box}
+.f-drawer details span {display:block;font:400 18px Georgia,serif;color:var(--type);padding:12px 12px 4px;border-top:1px solid var(--line)}
+.f-drawer details a {padding-left:26px;font-weight:400;min-height:44px;box-sizing:border-box}
+.f-drawer::backdrop {background:rgb(0 0 0/.16)}
+.f-top :focus-visible {outline:2px solid var(--type);outline-offset:2px}
+@media(max-width:1000px) {
+ .f-primary {display:none}
+ .f-menu {display:flex}
+}
+@media(max-width:510px){.f-top .f-start {display:none}}
+@media(max-width:760px){
+  .f-top { padding-inline: 6vw; }
+  .f-top-end { gap: 0; }
+  .f-top .f-brand { font-size: 22px; gap: 6px; }
+  .f-top .f-mark svg { width: 19px; height: 26px; }
+
+ .f-menu {font-size:14px;padding-inline:6px}
+}
+@media(max-width:360px){.f-top .f-signin{padding-inline:8px;margin:0}.f-theme{width:32px}}
+</style>

@@ -1,0 +1,131 @@
+---
+import { GLYPH } from "../lib/glyph"
+import { menus, siteLink } from "../lib/navigation"
+import FaceStudy from "./FaceStudy.astro"
+
+const to = (href: string) => siteLink(Astro.site, href)
+
+interface Props {
+  markdown?: string
+}
+const { markdown }: Props = Astro.props
+
+const embedded = [
+  {
+    name: "Derive Dashboards",
+    href: "/dashboards",
+    study: "plot",
+    text: "Embed charts and a dashboard builder in your app.",
+    links: [
+      ["Live demo", "#stage"],
+      ["Quickstart", "/docs/quickstart"],
+      ["React", "/docs/react"],
+      ["Vue", "/docs/vue"],
+    ],
+  },
+  {
+    name: "Derive Artifacts",
+    href: "/derive-artifacts",
+    study: "templates",
+    text: "Add comments, votes and versions to AI reports.",
+    links: [
+      ["Live demo", "#playground"],
+      ["Quickstart", "/docs/quickstart"],
+      ["React", "/docs/react"],
+      ["Server", "/docs/server"],
+    ],
+  },
+] as const
+---
+<footer class="f-foot" data-pagefind-ignore>
+  <div class="directory-inner">
+    <nav class="embed" aria-label="Embed in your product">
+      <div class="embed-heading">Embed in<br/> your product.</div>
+      {embedded.map(({name,href,study,text,links}) => (
+        <div class="library">
+          <a class="library-name" href={to(href)}>
+            <span class="library-mark"><FaceStudy study={study}/></span>
+            <span>{name} →</span>
+          </a>
+          <p>{text}</p>
+          <div class="library-links">
+            {links.map(([label,path]) => <a href={to(href+path)} aria-label={`${name} ${label}`}>{label}</a>)}
+          </div>
+        </div>
+      ))}
+    </nav>
+    <nav class="directory-grid" aria-label="Footer">
+      <div class="directory-head">
+        <a class="f-brand" href={to("/")} aria-label="Derive, home">
+          <svg width="27" height="36" viewBox="0 0 620 824" aria-hidden="true"><path d={GLYPH} fill="currentColor"/></svg>
+          Derive
+        </a>
+        <a href={to("/learn")}>Get started →</a>
+      </div>
+      <div>
+        <a class="directory-title" href={to("/")}>Derive Workspace</a>
+        {menus[0].sections[0][1].slice(1).map(link => <a href={to(link[1])}>{link[0]}</a>)}
+      </div>
+      {menus.slice(1).map(menu => (
+        <div>
+          <a class="directory-title" href={to(menu.feature[1])}>{menu.label}</a>
+          {menu.sections.map(([title,links]) => title === "Read as Markdown"
+            ? <a href={to("/for-agents#markdown")}>Markdown and indexes</a>
+            : links.map(link => <a href={to(link[1])}>{link[0]}</a>))}
+        </div>
+      ))}
+    </nav>
+    <div class="directory-base">
+      <span>© {new Date().getFullYear()} Derive</span>
+      <a href={to("/privacy")}>Privacy</a>
+      <a href={to("/security")}>Security</a>
+      <a href={to("/blog/rss.xml")}>RSS</a>
+      <a href={to("/sitemap.xml")}>Sitemap</a>
+      <slot />
+      {markdown && <a href={markdown}>View Markdown</a>}
+      <a href="mailto:hello@derive.to">hello@derive.to</a>
+    </div>
+  </div>
+</footer>
+<style>
+.f-foot{background:var(--carbon);color:var(--ivory);font:400 14px/1.5 var(--sans);letter-spacing:-.01em}
+.directory-inner{container-type:inline-size;box-sizing:border-box;max-width:1360px;margin:auto;padding:54px clamp(20px,6vw,104px) 32px}
+.directory-base{display:flex;align-items:center;gap:16px 26px;flex-wrap:wrap}
+
+.f-foot a{color:inherit;text-decoration:none;cursor:pointer}
+.f-foot a:hover{text-decoration:underline;text-underline-offset:4px}
+.f-foot a:focus-visible{outline:2px solid currentColor;outline-offset:3px}
+.directory-grid .directory-head .f-brand{color:var(--ivory);padding-top:0;line-height:1;display:flex;align-items:center;gap:10px;font-size:38px;font-weight:570;letter-spacing:-.055em}
+.directory-head a:last-child{font-size:16px;margin-top:12px}
+.embed{display:grid;grid-template-columns:1.2fr 2fr 2fr;gap:36px;align-items:start}
+.embed-heading{font:510 clamp(30px,3.1cqw,42px)/1.06 var(--sans);letter-spacing:-.043em}
+.library-name{display:inline-flex;align-items:center;gap:14px;font:500 23px/1.2 var(--sans);letter-spacing:-.025em}
+.library-mark{display:grid;place-items:center;width:58px;height:48px;border-radius:5px;background:var(--cobalt)}
+.library:last-child .library-mark{background:#ffdf6d}
+.library-mark :global(.study){width:42px;height:36px;color:white}
+.library:last-child :global(.study){width:56px;color:var(--carbon);stroke-width:3}
+.library p{color:#d1cfc9;margin:12px 0 8px;font:400 15px/1.5 var(--sans)}
+.library-links{display:flex;gap:4px 20px;flex-wrap:wrap}
+.library-links a{font-weight:500;padding-block:6px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:#ffffff66}
+.directory-grid{display:grid;grid-template-columns:1.2fr repeat(4,1fr);gap:32px 24px;padding:40px 0;margin:40px 0 26px;border-block:1px solid #ffffff36}
+.directory-grid a{display:block;color:#d1cfc9;padding:6px 0}
+.directory-grid .directory-title{font:400 23px/1.15 Georgia,serif;letter-spacing:-.03em;color:var(--ivory);margin-bottom:12px}
+.directory-base{color:#d1cfc9}
+.directory-base span{margin-right:auto}
+@container(max-width:940px){
+  .directory-grid{grid-template-columns:repeat(4,1fr)}
+  .directory-head{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between}
+  .directory-head a:last-child{margin-top:0}
+  .embed{grid-template-columns:repeat(2,1fr);gap:24px}
+  .embed-heading{grid-column:1/-1}
+  .embed-heading br{display:none}
+}
+@container(max-width:670px){
+  .directory-grid{grid-template-columns:repeat(2,1fr);gap:24px 16px}
+  .directory-base{gap:12px 18px}
+  .directory-base span{width:100%}
+  .embed{grid-template-columns:1fr;gap:30px}
+  .library-name{font-size:21px}
+  .library-links{gap:4px 14px}
+}
+</style>

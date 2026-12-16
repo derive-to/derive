@@ -1,0 +1,59 @@
+---
+// Every drawing starts with the √3:1 diamond in the top of the Derive glyph.
+// The faces of the seal, the fan and the three conventions are the
+// same operation with different paths for the centre and the rotation.
+// Number of faces, viewport, stroke weight.
+const studies = {
+  skills: [22, "320 224", 1.1],
+  templates: [18, "320 224", 1.1],
+  print: [36, "320 224", 1],
+  seal: [72, "600 600", 1.15],
+  fan: [36, "366 380", 0.9],
+  plot: [7, "80 60", 1.8],
+  box: [9, "80 60", 1.8],
+  grid: [9, "80 60", 1.8],
+} as const
+interface Props {
+  study: keyof typeof studies
+}
+const { study } = Astro.props
+const [count, view, stroke] = studies[study]
+const { sin, cos, PI, sqrt } = Math
+const faces = Array.from({ length: count }, (_, i) => {
+  const t = i / (count - 1)
+  const phase = 2 * PI * (i / count)
+  // x, y, rotation in degrees, half-width
+  switch (study) {
+    case "skills":
+      return [81 + 148 * t, 149 - 78 * t, -55 + 110 * t, 71]
+    case "templates":
+      return [160, 78 + 70 * t, 0, 96]
+    case "print":
+      return [160, 112, (180 * i) / count, 92]
+    case "seal":
+      return [300 + 153 * cos(phase), 300 + 153 * sin(phase), (360 * i) / count + 38, 150]
+    case "fan":
+      // All faces hinge on a single vertex, like sharing one page with many readers.
+      return [24, 190, (t - 0.5) * 68, 155]
+    case "plot":
+      return [17 + 8 * i, 48 - i * 4, 0, 10]
+    case "box":
+      return [40, 18 + 24 * t, 0, 28]
+    default:
+      return [
+        40 + 15 * ((i % 3) - Math.floor(i / 3)),
+        13 + 8.66 * ((i % 3) + Math.floor(i / 3)),
+        0,
+        13,
+      ]
+  }
+})
+---
+<svg class={`study study-${study}`} viewBox={`0 0 ${view}`} fill="none" stroke="currentColor" stroke-width={stroke} stroke-linejoin="round" aria-hidden="true">
+  {faces.map(([x, y, rotation, width], i) => {
+    const h = (width / sqrt(3)).toFixed(2)
+    const shift = study === "fan" ? width : 0
+    return <path style={study === "fan" ? `--index:${(i / (count - 1) - 0.5).toFixed(4)}` : undefined} transform={`translate(${x.toFixed(2)} ${y.toFixed(2)}) rotate(${rotation.toFixed(2)})`} d={`M${shift-width} 0L${shift} -${h}L${shift+width} 0L${shift} ${h}Z`} />
+  })}
+  {study === "fan" && <circle cx="24" cy="190" r="4" fill="currentColor" />}
+</svg>

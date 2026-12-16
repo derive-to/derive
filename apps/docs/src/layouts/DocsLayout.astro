@@ -1,10 +1,11 @@
 ---
 import type { MarkdownHeading } from "astro"
-import Header from "../components/Header.astro"
 import Search from "../components/Search.astro"
-import Sidebar from "../components/Sidebar.astro"
-import TableOfContents from "../components/TableOfContents.astro"
 import navigation from "../generated/navigation.json"
+import Brand from "../shared/components/Brand.astro"
+import DocsFrame from "../shared/components/DocsFrame.astro"
+import FamilyBar from "../shared/components/FamilyBar.astro"
+import FamilyFoot from "../shared/components/FamilyFoot.astro"
 import "../styles/docs.css"
 
 interface Props {
@@ -31,16 +32,22 @@ const pagePath = isHome ? "/" : `/${slug}/`
 const markdownPath = `/${slug}.md`
 const canonical = new URL(pagePath, Astro.site)
 const pageTitle = isHome
-  ? "Derive Docs | Publish, review, and own your AI artifacts"
-  : `${title} | Derive Docs`
-const contentPages = navigation.pages.filter((page) => page.slug !== "index")
-const pageIndex = contentPages.findIndex((page) => page.slug === slug)
-const previousPage = pageIndex > 0 ? contentPages[pageIndex - 1] : undefined
-const nextPage = pageIndex >= 0 ? contentPages[pageIndex + 1] : undefined
-const activeSection = navigation.sections.find((section) =>
-  section.pages.some((page) => page.slug === slug),
-)
-const hrefFor = (page: { slug: string }) => `/${page.slug}/`
+  ? "Derive Workspace docs | Review agent work with your team"
+  : `${title} | Derive Workspace docs`
+const sections = navigation.sections.map((section, index) => ({
+  title: section.label,
+  pages: [
+    ...(index === 0 ? [{ title: "Overview", href: "/" }] : []),
+    ...section.pages.map((page) => ({ title: page.title, href: `/${page.slug}/` })),
+  ],
+}))
+const outline = isHome
+  ? [
+      { depth: 2, slug: "start-title", text: "Start with your task" },
+      { depth: 2, slug: "quickstart-title", text: "Publish a live artifact" },
+      { depth: 2, slug: "browse-title", text: "Browse the documentation" },
+    ]
+  : headings
 const updatedLabel = lastUpdated
   ? new Intl.DateTimeFormat("en", { year: "numeric", month: "short", day: "numeric" }).format(
       lastUpdated,
@@ -49,18 +56,24 @@ const updatedLabel = lastUpdated
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-default-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
+    <Brand />
     <script is:inline>
       (() => {
         let saved
-        try { saved = localStorage.getItem("derive-docs-theme") } catch {}
-        const dark = saved
-          ? saved === "dark"
-          : window.matchMedia("(prefers-color-scheme: dark)").matches
+        try {
+          saved = localStorage.getItem("derive-theme")
+          if (!saved) {
+            saved = localStorage.getItem("derive-docs-theme")
+            if (saved) localStorage.setItem("derive-theme", saved)
+          }
+        } catch {}
+        const dark = saved === "dark" ||
+          (saved === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
         document.documentElement.classList.toggle("dark", dark)
         document.documentElement.classList.toggle("light", !dark)
       })()
@@ -74,6 +87,7 @@ const updatedLabel = lastUpdated
     <link rel="canonical" href={canonical} />
     <!-- Search crawlers get fixed dark defaults; the browser swaps to the white
          variants below only when its own chrome uses a dark system theme. -->
+    <link rel="help" type="text/plain" href="/llms.txt" title="Workspace agent index" />
     <link rel="icon" href="/favicon.png" type="image/png" sizes="512x512" data-theme-favicon data-dark-href="/favicon-dark.png" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" data-theme-favicon data-dark-href="/favicon-dark.svg" />
     {!noindex && (
@@ -90,154 +104,34 @@ const updatedLabel = lastUpdated
   </head>
   <body class:list={{ "home-page": isHome }}>
     <a class="skip-link" href="#main-content">Skip to content</a>
-    <Header />
+    <FamilyBar docs="Workspace" current={Astro.url.href} signin="nav_signin" />
     <Search />
 
-    <dialog class="navigation-dialog" id="mobile-navigation" data-pagefind-ignore>
-      <div class="navigation-dialog-header">
-        <span>Documentation</span>
-        <button type="button" data-navigation-close aria-label="Close documentation navigation">Close</button>
-      </div>
-      <Sidebar activeSlug={slug} mobile />
-    </dialog>
-
-    <div class:list={["docs-shell", { "docs-shell-home": isHome }]}>
-      <aside class="sidebar-column" data-pagefind-ignore>
-        <Sidebar activeSlug={slug} />
-      </aside>
-
-      <main id="main-content" class:list={["main-column", { "main-column-home": isHome }]}>
-        {isHome ? (
-          <slot />
-        ) : (
-          <article class="docs-article" data-pagefind-body>
-            <header class="article-header">
-              <nav class="article-breadcrumbs" aria-label="Breadcrumb">
-                <a href="/">Docs</a>
-                <span aria-hidden="true">/</span>
-                <span data-pagefind-meta="section">{activeSection?.label ?? "Documentation"}</span>
-              </nav>
-              <h1 data-pagefind-meta="title">{title}</h1>
-              <p>{description}</p>
-            </header>
-            {!noindex && <TableOfContents headings={headings} markdownUrl={markdownPath} mobile />}
-            <div class="docs-content">
-              <slot />
-            </div>
-            {(editUrl || updatedLabel) && (
-              <footer class="article-meta" data-pagefind-ignore>
-                {updatedLabel && <span>Updated {updatedLabel}</span>}
-                {editUrl && <a href={editUrl}>Edit this page on GitHub <span aria-hidden="true">↗</span></a>}
-              </footer>
-            )}
-            {(previousPage || nextPage) && (
-              <nav class="page-navigation" aria-label="Documentation pages" data-pagefind-ignore>
-                {previousPage ? (
-                  <a class="page-previous" href={hrefFor(previousPage)}>
-                    <span>Previous</span>
-                    <strong>← {previousPage.title}</strong>
-                  </a>
-                ) : <span></span>}
-                {nextPage && (
-                  <a class="page-next" href={hrefFor(nextPage)}>
-                    <span>Next</span>
-                    <strong>{nextPage.title} →</strong>
-                  </a>
-                )}
-              </nav>
-            )}
-          </article>
+    <main id="main-content" class="docs-main" tabindex="-1" data-pagefind-body>
+      <DocsFrame sections={sections} current={pagePath} headings={outline} title={title}
+        description={description} markdown={noindex ? undefined : markdownPath}>
+        <Fragment slot="resources">
+          <a href="https://derive.to/">Product page</a>
+          <a href="https://github.com/derive-to/derive">GitHub ↗</a>
+          <a href="/llms.txt">Agent index</a>
+        </Fragment>
+        {isHome ? <slot /> : <div class="docs-content"><slot /></div>}
+        {!noindex && (
+          <footer class="article-meta" data-pagefind-ignore>
+            {updatedLabel && <span>Updated {updatedLabel}</span>}
+            {editUrl && <a href={editUrl}>Edit this page on GitHub <span aria-hidden="true">↗</span></a>}
+            <a href="https://github.com/derive-to/derive/issues/new/choose">Documentation feedback ↗</a>
+          </footer>
         )}
-      </main>
+      </DocsFrame>
+    </main>
 
-      {!isHome && !noindex && (
-        <aside class="toc-column">
-          <TableOfContents headings={headings} markdownUrl={markdownPath} />
-        </aside>
-      )}
-    </div>
-
-    <footer class="site-footer" data-pagefind-ignore>
-      <span>Derive Docs</span>
-      <div>
-        <a href="https://derive.to/">Product</a>
-        <a href="https://github.com/derive-to/derive">GitHub</a>
-        <a href="/reference/licensing/">Licensing</a>
-        <a href="https://derive.to/security">Security</a>
-      </div>
-    </footer>
+    <FamilyFoot markdown={noindex ? undefined : markdownPath}>
+      <a href="/reference/licensing/">Licensing</a>
+    </FamilyFoot>
 
     <script>
-      const root = document.documentElement
-      const themeToggle = document.querySelector<HTMLButtonElement>(".theme-toggle")
-      const systemLight = window.matchMedia("(prefers-color-scheme: light)")
-      const favicons = document.querySelectorAll<HTMLLinkElement>("[data-theme-favicon]")
-      const updateFavicons = () => {
-        for (const icon of favicons) {
-          const lightHref = icon.dataset.lightHref ?? icon.getAttribute("href")
-          const darkHref = icon.dataset.darkHref
-          if (lightHref && !icon.dataset.lightHref) icon.dataset.lightHref = lightHref
-          if (lightHref) icon.setAttribute("href", systemLight.matches ? lightHref : (darkHref ?? lightHref))
-        }
-      }
-      systemLight.addEventListener("change", updateFavicons)
-      updateFavicons()
-      const updateThemeLabel = () => {
-        themeToggle?.setAttribute(
-          "aria-label",
-          root.classList.contains("dark") ? "Switch to light theme" : "Switch to dark theme",
-        )
-      }
-      updateThemeLabel()
-      themeToggle?.addEventListener("click", () => {
-        const dark = !root.classList.contains("dark")
-        root.classList.toggle("dark", dark)
-        root.classList.toggle("light", !dark)
-        try { localStorage.setItem("derive-docs-theme", dark ? "dark" : "light") } catch {}
-        updateThemeLabel()
-      })
-
-      const navigationDialog = document.querySelector<HTMLDialogElement>("#mobile-navigation")
-      document.querySelector("[data-navigation-open]")?.addEventListener("click", () => navigationDialog?.showModal())
-      document.querySelector("[data-navigation-close]")?.addEventListener("click", () => navigationDialog?.close())
-      navigationDialog?.addEventListener("click", (event) => {
-        if (event.target === navigationDialog) navigationDialog.close()
-      })
-
-      for (const block of document.querySelectorAll<HTMLPreElement>(".docs-content pre, .home-page pre")) {
-        const wrapper = document.createElement("div")
-        wrapper.className = "code-block"
-        block.before(wrapper)
-        wrapper.append(block)
-        const button = document.createElement("button")
-        button.type = "button"
-        button.className = "copy-code"
-        button.textContent = "Copy"
-        button.setAttribute("aria-label", "Copy code")
-        button.addEventListener("click", async () => {
-          await navigator.clipboard.writeText(block.textContent ?? "")
-          button.textContent = "Copied"
-          window.setTimeout(() => { button.textContent = "Copy" }, 1600)
-        })
-        wrapper.append(button)
-      }
-
-      for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy-page]")) {
-        const initialLabel = button.textContent ?? "Copy page"
-        button.addEventListener("click", async () => {
-          const url = button.dataset.copyUrl
-          if (!url) return
-          try {
-            const response = await fetch(url)
-            if (!response.ok) throw new Error("Markdown unavailable")
-            await navigator.clipboard.writeText(await response.text())
-            button.textContent = "Copied"
-          } catch {
-            button.textContent = "Copy failed"
-          }
-          window.setTimeout(() => { button.textContent = initialLabel }, 1600)
-        })
-      }
+      import "../shared/site/shell.js"
 
       for (const heading of document.querySelectorAll<HTMLElement>(".docs-content :is(h2, h3)")) {
         if (!heading.id) continue
@@ -249,28 +143,6 @@ const updatedLabel = lastUpdated
         heading.append(anchor)
       }
 
-      const tocLinks = Array.from(
-        document.querySelectorAll<HTMLAnchorElement>("[data-toc-link]"),
-      )
-      const observedHeadings = Array.from(document.querySelectorAll<HTMLElement>(".docs-content :is(h2, h3)"))
-      if (tocLinks.length && observedHeadings.length) {
-        const visible = new Set<string>()
-        const observer = new IntersectionObserver((entries) => {
-          for (const entry of entries) {
-            if (entry.isIntersecting) visible.add(entry.target.id)
-            else visible.delete(entry.target.id)
-          }
-          const active = observedHeadings.find((heading) => visible.has(heading.id))?.id
-            ?? [...observedHeadings].reverse()
-              .find((heading) => heading.getBoundingClientRect().top <= 112)?.id
-            ?? observedHeadings[0]?.id
-          for (const link of tocLinks) {
-            if (link.dataset.tocLink === active) link.setAttribute("aria-current", "location")
-            else link.removeAttribute("aria-current")
-          }
-        }, { rootMargin: "-96px 0px -70%" })
-        observedHeadings.forEach((heading) => observer.observe(heading))
-      }
     </script>
   </body>
 </html>

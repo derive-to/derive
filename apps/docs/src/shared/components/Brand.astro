@@ -1,0 +1,17 @@
+<style is:inline>
+:root {
+  --cobalt:#303ee1;
+  --vermilion: oklch(.655 .204 33);
+  --carbon: oklch(.183 .009 42);
+  --ivory: oklch(.982 .009 87);
+  --field: var(--ivory);
+  --type: var(--carbon);
+  --drawing: var(--diagram);
+  --study-ink: oklch(.48 .164 33);
+  --diagram: oklch(.62 .2 33);
+}
+html.dark {
+  --field: var(--carbon); --type: var(--ivory); --drawing: var(--vermilion);
+  --study-ink: oklch(.77 .137 33); --diagram: var(--vermilion);
+}
+</style>
