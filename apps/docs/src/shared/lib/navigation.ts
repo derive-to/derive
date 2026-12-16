@@ -38,30 +38,28 @@ export const useCases = [
   ],
 ] as const
 
+export const products = {
+  Workspace: ["Derive Workspace", "/", "Share reports with your team"],
+  Dashboards: ["Derive Dashboards", "/dashboards", "Embed charts and a dashboard builder"],
+  Artifacts: ["Derive Artifacts", "/derive-artifacts", "Embed review, comments and votes"],
+} as const
+
+export const workspaceLinks = [
+  ["Scheduled agents", "/#agents"],
+  ["Shared artifacts", "/#demo"],
+  ["Skills and templates", "/#conventions"],
+  ["Self-host Derive", "/#self-host"],
+] as const
+export const developerGuides = ["Developer guides", "/learn#developers"] as const
+
 export const menus = [
   {
     label: "Products",
     study: "skills",
     feature: ["Explore all products", "/learn"],
     sections: [
-      [
-        "For your team",
-        [
-          ["Derive Workspace", "/", "Share reports with your team"],
-          ["Scheduled agents", "/#agents"],
-          ["Shared artifacts", "/#demo"],
-          ["Skills and templates", "/#conventions"],
-          ["Self-host Derive", "/#self-host"],
-        ],
-      ],
-      [
-        "Embed in your product",
-        [
-          ["Derive Dashboards", "/dashboards", "Embed charts and a dashboard builder"],
-          ["Derive Artifacts", "/derive-artifacts", "Embed review, comments and votes"],
-          ["Developer guides", "/learn#developers"],
-        ],
-      ],
+      ["For your team", [products.Workspace, ...workspaceLinks]],
+      ["Embed in your product", [products.Dashboards, products.Artifacts, developerGuides]],
     ],
   },
   {

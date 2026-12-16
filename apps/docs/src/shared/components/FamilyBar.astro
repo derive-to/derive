@@ -2,6 +2,7 @@
 import { GLYPH } from "../lib/glyph"
 import { documentation, menus, siteLink } from "../lib/navigation"
 import FaceStudy from "./FaceStudy.astro"
+import MobileMenu from "./MobileMenu.astro"
 
 const to = (href: string) => siteLink(Astro.site, href)
 
@@ -54,21 +55,7 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
       <svg class="f-close" width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path stroke="currentColor" stroke-width="1.6" d="m3 3 14 14M3 17 17 3"/></svg>
       <svg width="21" height="18" viewBox="0 0 21 18" aria-hidden="true"><path stroke="currentColor" stroke-width="1.6" d="M1 4h19M1 10h19M1 16h19"/></svg>
     </button>
-    <nav id="site-menu" popover="auto" class="f-drawer" aria-label="Menu">
-      <a href={to("/learn")}>Get started →</a>
-      {menus.map(({label,feature,sections}) => (
-        <details name="mobile">
-          <summary aria-current={(docs && label === "Docs") || current(feature[1]) ? "location" : undefined}>{label}</summary>
-          <a href={to(feature[1])}>{feature[0]} →</a>
-          {sections.map(([title,links]) => (
-            <div>
-              <span>{title}</span>
-              {links.map(link => <a href={to(link[1])}>{link[0]}</a>)}
-            </div>
-          ))}
-        </details>
-      ))}
-    </nav>
+    <MobileMenu />
   </div>
 </div>
 {docs && (
@@ -98,10 +85,6 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
 (() => {
   const nav = document.querySelector(".f-primary")
   const drawer = document.getElementById("site-menu")
-  const menu = document.querySelector(".f-menu")
-  drawer.addEventListener("toggle", () => {
-    menu.setAttribute("aria-label", drawer.matches(":popover-open") ? "Close menu" : "Menu")
-  })
   const search = document.querySelector(".f-search")
   if (search) document.addEventListener("keydown", event => {
     if (event.target.closest("input,textarea,select,[contenteditable=true]")) return
@@ -149,7 +132,6 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
   })
   document.addEventListener("click", event => {
     if (!nav.contains(event.target) || event.target.closest("a")) close()
-    if (drawer.contains(event.target) && event.target.closest("a")) drawer.hidePopover()
   })
   matchMedia("(max-width: 1000px)").addEventListener("change", () => {
     close()
@@ -169,7 +151,7 @@ const current = (href: string) => (href === Astro.props.current ? "page" : undef
   font:400 15px/1.4 var(--sans);
 }
 html:has(:is(#d-side,#site-menu):popover-open) {overflow:hidden}
-.site-header[data-sticky] {position:sticky;top:0}
+.site-header[data-sticky],.site-header:has(#site-menu:popover-open) {position:sticky;top:0}
 .f-top,.f-docs-inner {
   display:flex;align-items:center;justify-content:space-between;gap:4px;box-sizing:border-box;
   max-width:1360px;margin:auto;padding-inline:clamp(20px,6vw,104px)
@@ -222,7 +204,7 @@ body:has(#d-side:popover-open) .f-contents span:last-child {display:inline}
 .f-theme[data-mode="light"] .i-sun, .f-theme[data-mode="dark"] .i-moon, .f-theme[data-mode="system"] .i-sys, .f-theme:not([data-mode]) .i-sun { display: block; }
 
 .f-primary {display:flex;align-items:center;gap:2px}
-.f-primary summary,.f-signin,.f-menu,.f-drawer summary,.f-drawer a {
+.f-primary summary,.f-signin,.f-menu {
   display:flex;align-items:center;gap:8px;padding:10px 13px;cursor:pointer;color:var(--type);
   font:480 15px/1.35 var(--sans);text-decoration:none;letter-spacing:-.015em;border-radius:5px
 }
@@ -230,7 +212,7 @@ body:has(#d-side:popover-open) .f-contents span:last-child {display:inline}
 .f-top summary::-webkit-details-marker {display:none}
 .f-top summary:after {content:"";width:5px;height:5px;transform:rotate(45deg);border:solid currentColor;border-width:0 1.5px 1.5px 0;margin:-3px 1px 0 2px}
 .f-top details[open]>summary:after {transform:rotate(225deg);margin-top:3px}
-.f-top summary:hover,.f-top details[open]>summary,.f-signin:hover,.f-drawer a:hover,.f-group a:hover {background:var(--wash)}
+.f-top summary:hover,.f-top details[open]>summary,.f-signin:hover,.f-group a:hover {background:var(--wash)}
 .f-top :is(a,summary)[aria-current] {background:var(--wash);font-weight:580}
 .f-top .f-start {height:40px;padding:0 16px;background:var(--type);color:var(--field);cursor:pointer}
 .f-top .f-start:hover {background:color-mix(in srgb,var(--type) 85%,var(--field))}
@@ -251,16 +233,6 @@ body:has(#d-side:popover-open) .f-contents span:last-child {display:inline}
 .f-menu {display:none;border:0;background:none}
 .f-menu .f-close,.f-menu:has(+ :popover-open) svg:last-child {display:none}
 .f-menu:has(+ :popover-open) .f-close {display:block}
-.f-drawer {
-  position:fixed;inset:var(--derive-bar) 0 auto auto;margin:0;width:min(100%,480px);
-  box-sizing:border-box;max-height:calc(100dvh - var(--derive-bar));overflow-y:auto;
-  background:var(--field);color:var(--type);padding:8px 16px calc(12px + env(safe-area-inset-bottom));
-  border:none;border-top:1px solid var(--line);box-shadow:var(--shadow);overscroll-behavior:contain
-}
-.f-drawer summary,.f-drawer>a {justify-content:space-between;min-height:44px;box-sizing:border-box}
-.f-drawer details span {display:block;font:400 18px Georgia,serif;color:var(--type);padding:12px 12px 4px;border-top:1px solid var(--line)}
-.f-drawer details a {padding-left:26px;font-weight:400;min-height:44px;box-sizing:border-box}
-.f-drawer::backdrop {inset:var(--derive-bar) 0 0;background:rgb(10 12 17 / 32%)}
 .f-top :focus-visible {outline:2px solid var(--type);outline-offset:2px}
 @media(max-width:1000px) {
  .f-primary {display:none}
