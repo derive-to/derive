@@ -8,7 +8,7 @@ const to = (href: string) => siteLink(Astro.site, href)
 interface Props {
   markdown?: string
 }
-const { markdown } = Astro.props
+const { markdown }: Props = Astro.props
 
 const embedded = [
   {

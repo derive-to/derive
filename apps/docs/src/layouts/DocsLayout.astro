@@ -7,6 +7,7 @@ import TableOfContents from "../components/TableOfContents.astro"
 import navigation from "../generated/navigation.json"
 import Brand from "../shared/components/Brand.astro"
 import FamilyFoot from "../shared/components/FamilyFoot.astro"
+import MarkdownActions from "../shared/components/MarkdownActions.astro"
 import "../styles/docs.css"
 
 interface Props {
@@ -117,19 +118,28 @@ const updatedLabel = lastUpdated
 
       <main id="main-content" class:list={["main-column", { "main-column-home": isHome }]}>
         {isHome ? (
-          <slot />
+          <Fragment>
+            <div class="article-tools">
+              <p class="home-kicker">Derive Workspace</p>
+              <MarkdownActions href={markdownPath} />
+            </div>
+            <slot />
+          </Fragment>
         ) : (
           <article class="docs-article" data-pagefind-body>
             <header class="article-header">
-              <nav class="article-breadcrumbs" aria-label="Breadcrumb">
-                <a href="/">Workspace</a>
-                <span aria-hidden="true">/</span>
-                <span data-pagefind-meta="section">{activeSection?.label ?? "Documentation"}</span>
-              </nav>
+              <div class="article-tools">
+                <nav class="article-breadcrumbs" aria-label="Breadcrumb">
+                  <a href="/">Workspace</a>
+                  <span aria-hidden="true">/</span>
+                  <span data-pagefind-meta="section">{activeSection?.label ?? "Documentation"}</span>
+                </nav>
+                {!noindex && <MarkdownActions href={markdownPath} />}
+              </div>
               <h1 data-pagefind-meta="title">{title}</h1>
               <p>{description}</p>
             </header>
-            {!noindex && <TableOfContents headings={headings} markdownUrl={markdownPath} mobile />}
+            {!noindex && headings.some(({ depth }) => depth === 2 || depth === 3) && <TableOfContents headings={headings} mobile />}
             <div class="docs-content">
               <slot />
             </div>
@@ -161,7 +171,7 @@ const updatedLabel = lastUpdated
 
       {!isHome && !noindex && (
         <aside class="toc-column">
-          <TableOfContents headings={headings} markdownUrl={markdownPath} />
+          <TableOfContents headings={headings} />
         </aside>
       )}
     </div>
@@ -196,23 +206,6 @@ const updatedLabel = lastUpdated
           window.setTimeout(() => { button.textContent = "Copy" }, 1600)
         })
         wrapper.append(button)
-      }
-
-      for (const button of document.querySelectorAll<HTMLButtonElement>("[data-copy-page]")) {
-        const initialLabel = button.textContent ?? "Copy page"
-        button.addEventListener("click", async () => {
-          const url = button.dataset.copyUrl
-          if (!url) return
-          try {
-            const response = await fetch(url)
-            if (!response.ok) throw new Error("Markdown unavailable")
-            await navigator.clipboard.writeText(await response.text())
-            button.textContent = "Copied"
-          } catch {
-            button.textContent = "Copy failed"
-          }
-          window.setTimeout(() => { button.textContent = initialLabel }, 1600)
-        })
       }
 
       for (const heading of document.querySelectorAll<HTMLElement>(".docs-content :is(h2, h3)")) {

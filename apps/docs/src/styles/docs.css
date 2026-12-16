@@ -317,9 +317,17 @@ summary:focus-visible,
   border-bottom: 1px solid var(--line);
 }
 
+.article-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  margin-bottom: 1rem;
+}
+
 .article-breadcrumbs {
   display: flex;
-  margin-bottom: 1.25rem;
   align-items: center;
   gap: 0.5rem;
   color: var(--ink-faint);
@@ -635,7 +643,6 @@ summary:focus-visible,
   gap: 0.1rem;
 }
 
-.toc-actions button,
 .toc-actions a {
   width: 100%;
   padding: 0.35rem 0;
@@ -647,7 +654,6 @@ summary:focus-visible,
   text-align: left;
 }
 
-.toc-actions button:hover,
 .toc-actions a:hover {
   color: var(--ink);
 }
@@ -702,7 +708,7 @@ summary:focus-visible,
 
 /* Documentation home */
 .main-column-home {
-  padding-top: 0;
+  padding-top: clamp(2.25rem, 4vw, 4rem);
 }
 
 .home-kicker,
@@ -717,7 +723,7 @@ summary:focus-visible,
 }
 
 .home-hero {
-  padding: clamp(2.25rem, 4vw, 4rem) 0 2.75rem;
+  padding-bottom: 2.75rem;
 }
 
 .home-kicker {
@@ -1237,8 +1243,7 @@ summary:focus-visible,
     flex: 1;
   }
 
-  .mobile-page-tools summary,
-  .mobile-page-tools > button {
+  .mobile-page-tools summary {
     display: flex;
     min-height: 3rem;
     padding: 0.7rem 0.75rem;
@@ -1268,15 +1273,7 @@ summary:focus-visible,
     transform: rotate(180deg);
   }
 
-  .mobile-page-tools > button {
-    flex: none;
-  }
-
-  .mobile-page-tools details + button {
-    border-left: 1px solid var(--line);
-  }
-
-  .mobile-page-tools :is(summary, button):hover {
+  .mobile-page-tools summary:hover {
     color: var(--ink);
   }
 
@@ -1331,10 +1328,6 @@ summary:focus-visible,
 
   .main-column {
     padding-top: 3rem;
-  }
-
-  .main-column-home {
-    padding-top: 0;
   }
 
   .quickstart-body {
@@ -1409,10 +1402,6 @@ summary:focus-visible,
   .page-next {
     align-items: flex-start;
     text-align: left;
-  }
-
-  .home-hero {
-    padding-top: 3rem;
   }
 
   .home-hero h1 {

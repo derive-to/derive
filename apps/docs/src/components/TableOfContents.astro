@@ -3,11 +3,10 @@ import type { MarkdownHeading } from "astro"
 
 interface Props {
   headings: MarkdownHeading[]
-  markdownUrl: string
   mobile?: boolean
 }
 
-const { headings, markdownUrl, mobile = false } = Astro.props
+const { headings, mobile = false } = Astro.props
 const visibleHeadings = headings.filter(({ depth }) => depth === 2 || depth === 3)
 ---
 
@@ -34,9 +33,6 @@ const visibleHeadings = headings.filter(({ depth }) => depth === 2 || depth === 
           </nav>
         </details>
       )}
-      <button type="button" data-copy-page data-copy-url={markdownUrl} aria-live="polite">
-        Copy Markdown
-      </button>
     </div>
   ) : (
     <>
@@ -54,10 +50,6 @@ const visibleHeadings = headings.filter(({ depth }) => depth === 2 || depth === 
       )}
       <div class="toc-rule" aria-hidden="true"></div>
       <div class="toc-actions">
-        <button type="button" data-copy-page data-copy-url={markdownUrl} aria-live="polite">
-          Copy Markdown
-        </button>
-        <a href={markdownUrl}>View Markdown <span aria-hidden="true">↗</span></a>
         <a href="https://github.com/derive-to/derive/issues/new/choose">
           Documentation feedback <span aria-hidden="true">↗</span>
         </a>

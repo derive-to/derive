@@ -49,7 +49,7 @@ for (const page of docsPages) {
     const html = readFileSync(htmlFile, "utf8")
     if (!html.includes(`type="text/markdown" href="/${page.slug}.md"`))
       fail(`${path} does not advertise its Markdown representation`)
-    if (page.slug !== "index" && !html.includes(`data-copy-url="/${page.slug}.md"`))
+    if (!html.includes(`data-copy-url="/${page.slug}.md"`))
       fail(`${path} does not expose its Markdown copy action`)
   }
   const markdownPath = `${page.slug}.md`
