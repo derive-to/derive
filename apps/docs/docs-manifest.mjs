@@ -1,9 +1,9 @@
 export const docsHome = {
   source: "apps/docs/content/index.mdx",
   slug: "index",
-  title: "Keep, share, and improve agent-made work",
+  title: "Review agent work in Derive Workspace",
   description:
-    "Publish agent-made artifacts to durable URLs, keep their history, and continue the work with people or agents.",
+    "Publish a report, review it with teammates and keep every revision at the same link in Derive Workspace.",
   stripHeading: false,
 }
 

@@ -258,9 +258,15 @@ https://:preview.:subdomain.workers.dev/*
 )
 
 const indexLines = [
-  "# Derive documentation",
+  "# Derive Workspace documentation",
   "",
-  "> Keep, share, and improve agent-made work at durable URLs.",
+  "> Publish reports and review revisions with your team in Derive Workspace.",
+  "",
+  "## Embed in your product",
+  "",
+  "- [Derive Dashboards](https://derive.to/dashboards/docs/llms.txt) — Add customer analytics.",
+  "- [Derive Artifacts](https://derive.to/derive-artifacts/docs/llms.txt) — Add report review.",
+  "- [All Derive guides](https://derive.to/learn/llms.txt)",
   "",
   "Canonical documentation: https://docs.derive.to/",
   "OpenAPI: https://derive.to/openapi.json",

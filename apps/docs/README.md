@@ -52,3 +52,10 @@ security headers, immutable hashed-asset caching, and 404 response. `wrangler.to
 `docs.derive.to` custom domain; the Worker has no API, database, storage, or application-secret
 bindings. Its `workers.dev` and preview URLs are disabled so search engines have one canonical
 documentation origin.
+
+## Shared navigation
+
+The public site supplies the header, footer, theme, and docs switcher in
+`src/shared`. Keep the copy in Git so local builds need no network access.
+Change these components on the site and run its `scripts/sync-docs-navigation.mjs`
+with the path to this package. Keep Workspace tools in `src/components/Header.astro`.

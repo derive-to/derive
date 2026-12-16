@@ -68,6 +68,16 @@ const htmlFiles = filesUnder(DIST).filter((path) => extname(path) === ".html")
 for (const path of htmlFiles) {
   const html = readFileSync(path, "utf8")
   const label = relative(DIST, path)
+  for (const element of [
+    'class="site-header"',
+    'aria-label="Derive"',
+    'aria-label="Documentation"',
+    'href="/" aria-current="location"',
+    'href="https://derive.to/dashboards/docs"',
+    'href="https://derive.to/derive-artifacts/docs"',
+    'aria-label="Embed in your product"',
+  ])
+    if (!html.includes(element)) fail(`${label} lacks shared navigation element ${element}`)
   if (label !== "404.html" && !html.includes('rel="canonical" href="https://docs.derive.to/'))
     fail(`${label} has no docs.derive.to canonical URL`)
   if (label === "404.html" && !/name="robots" content="noindex/.test(html))
@@ -106,10 +116,9 @@ for (const path of htmlFiles) {
 
 const homeHtml = readFileSync(join(DIST, "index.html"), "utf8")
 for (const brandedContract of [
-  'class="site-header"',
   'class="docs-navigation',
   'class="start-list"',
-  "Turn agent output into work you can keep, share, and improve.",
+  "Review agent work with your team.",
 ])
   if (!homeHtml.includes(brandedContract))
     fail(`documentation home lacks branded shell contract ${brandedContract}`)

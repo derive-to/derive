@@ -5,6 +5,8 @@ import Search from "../components/Search.astro"
 import Sidebar from "../components/Sidebar.astro"
 import TableOfContents from "../components/TableOfContents.astro"
 import navigation from "../generated/navigation.json"
+import Brand from "../shared/components/Brand.astro"
+import FamilyFoot from "../shared/components/FamilyFoot.astro"
 import "../styles/docs.css"
 
 interface Props {
@@ -31,8 +33,8 @@ const pagePath = isHome ? "/" : `/${slug}/`
 const markdownPath = `/${slug}.md`
 const canonical = new URL(pagePath, Astro.site)
 const pageTitle = isHome
-  ? "Derive Docs | Publish, review, and own your AI artifacts"
-  : `${title} | Derive Docs`
+  ? "Derive Workspace docs | Review agent work with your team"
+  : `${title} | Derive Workspace docs`
 const contentPages = navigation.pages.filter((page) => page.slug !== "index")
 const pageIndex = contentPages.findIndex((page) => page.slug === slug)
 const previousPage = pageIndex > 0 ? contentPages[pageIndex - 1] : undefined
@@ -49,18 +51,24 @@ const updatedLabel = lastUpdated
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-default-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
+    <Brand />
     <script is:inline>
       (() => {
         let saved
-        try { saved = localStorage.getItem("derive-docs-theme") } catch {}
-        const dark = saved
-          ? saved === "dark"
-          : window.matchMedia("(prefers-color-scheme: dark)").matches
+        try {
+          saved = localStorage.getItem("derive-theme")
+          if (!saved) {
+            saved = localStorage.getItem("derive-docs-theme")
+            if (saved) localStorage.setItem("derive-theme", saved)
+          }
+        } catch {}
+        const dark = saved === "dark" ||
+          (saved === "system" && window.matchMedia("(prefers-color-scheme: dark)").matches)
         document.documentElement.classList.toggle("dark", dark)
         document.documentElement.classList.toggle("light", !dark)
       })()
@@ -74,6 +82,7 @@ const updatedLabel = lastUpdated
     <link rel="canonical" href={canonical} />
     <!-- Search crawlers get fixed dark defaults; the browser swaps to the white
          variants below only when its own chrome uses a dark system theme. -->
+    <link rel="help" type="text/plain" href="/llms.txt" title="Workspace agent index" />
     <link rel="icon" href="/favicon.png" type="image/png" sizes="512x512" data-theme-favicon data-dark-href="/favicon-dark.png" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" data-theme-favicon data-dark-href="/favicon-dark.svg" />
     {!noindex && (
@@ -113,7 +122,7 @@ const updatedLabel = lastUpdated
           <article class="docs-article" data-pagefind-body>
             <header class="article-header">
               <nav class="article-breadcrumbs" aria-label="Breadcrumb">
-                <a href="/">Docs</a>
+                <a href="/">Workspace</a>
                 <span aria-hidden="true">/</span>
                 <span data-pagefind-meta="section">{activeSection?.label ?? "Documentation"}</span>
               </nav>
@@ -157,45 +166,12 @@ const updatedLabel = lastUpdated
       )}
     </div>
 
-    <footer class="site-footer" data-pagefind-ignore>
-      <span>Derive Docs</span>
-      <div>
-        <a href="https://derive.to/">Product</a>
-        <a href="https://github.com/derive-to/derive">GitHub</a>
-        <a href="/reference/licensing/">Licensing</a>
-        <a href="https://derive.to/security">Security</a>
-      </div>
-    </footer>
+    <FamilyFoot markdown={noindex ? undefined : markdownPath}>
+      <a href="/reference/licensing/">Licensing</a>
+    </FamilyFoot>
 
     <script>
-      const root = document.documentElement
-      const themeToggle = document.querySelector<HTMLButtonElement>(".theme-toggle")
-      const systemLight = window.matchMedia("(prefers-color-scheme: light)")
-      const favicons = document.querySelectorAll<HTMLLinkElement>("[data-theme-favicon]")
-      const updateFavicons = () => {
-        for (const icon of favicons) {
-          const lightHref = icon.dataset.lightHref ?? icon.getAttribute("href")
-          const darkHref = icon.dataset.darkHref
-          if (lightHref && !icon.dataset.lightHref) icon.dataset.lightHref = lightHref
-          if (lightHref) icon.setAttribute("href", systemLight.matches ? lightHref : (darkHref ?? lightHref))
-        }
-      }
-      systemLight.addEventListener("change", updateFavicons)
-      updateFavicons()
-      const updateThemeLabel = () => {
-        themeToggle?.setAttribute(
-          "aria-label",
-          root.classList.contains("dark") ? "Switch to light theme" : "Switch to dark theme",
-        )
-      }
-      updateThemeLabel()
-      themeToggle?.addEventListener("click", () => {
-        const dark = !root.classList.contains("dark")
-        root.classList.toggle("dark", dark)
-        root.classList.toggle("light", !dark)
-        try { localStorage.setItem("derive-docs-theme", dark ? "dark" : "light") } catch {}
-        updateThemeLabel()
-      })
+      import "../shared/site/shell.js"
 
       const navigationDialog = document.querySelector<HTMLDialogElement>("#mobile-navigation")
       document.querySelector("[data-navigation-open]")?.addEventListener("click", () => navigationDialog?.showModal())
