@@ -200,7 +200,7 @@ summary:focus-visible,
   font-weight: 600;
 }
 
-.docs-content a {
+.docs-content a:not(.button) {
   color: var(--study-ink);
   text-decoration: underline;
   text-decoration-color: var(--ink-faint);
@@ -208,7 +208,7 @@ summary:focus-visible,
   text-underline-offset: 0.2em;
 }
 
-.docs-content a:hover {
+.docs-content a:not(.button):hover {
   text-decoration-thickness: 2px;
 }
 

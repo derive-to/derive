@@ -116,16 +116,16 @@ test("docs pages expose and copy their canonical Markdown", async ({ context, pa
     "/start/first-artifact.md",
   )
 
-  const copy = page.locator("[data-copy-page]:visible").first()
+  const copy = page.getByRole("button", { name: "Copy Markdown" })
   await copy.click()
-  await expect(copy).toHaveText("Copied")
+  await expect(page.getByRole("button", { name: "Copied", exact: true })).toBeVisible()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toContain(
     "# Publish your first artifact",
   )
 
   if (testInfo.project.name === "mobile") {
-    const outline = page.locator(".mobile-page-tools details")
-    await outline.getByText("On this page").click()
+    const outline = page.getByRole("navigation", { name: "On this page" })
+    await outline.getByRole("button", { name: "On this page" }).click()
     await expect(outline.getByRole("link", { name: "Make the artifact durable" })).toBeVisible()
   }
 })
@@ -133,8 +133,9 @@ test("docs pages expose and copy their canonical Markdown", async ({ context, pa
 test("docs table of contents tracks the visible section", async ({ page }) => {
   await page.goto(`${docsOrigin}/concepts/access/`)
 
-  const firstLink = page.locator('[data-toc-link="choose-an-audience"]').first()
-  const secondLink = page.locator('[data-toc-link="understand-workspace-roles"]').first()
+  const outline = page.getByRole("navigation", { name: "On this page" })
+  const firstLink = outline.locator('a[href="#choose-an-audience"]')
+  const secondLink = outline.locator('a[href="#understand-workspace-roles"]')
   await expect(firstLink).toHaveAttribute("aria-current", "location")
 
   await page.locator("#understand-workspace-roles").evaluate((heading) => {
