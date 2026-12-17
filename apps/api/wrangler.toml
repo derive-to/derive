@@ -249,17 +249,13 @@ not_found_handling = "none"
 binding = "SITE"
 service = "derive-site"
 
-# Public hosts: the derive.to apex is canonical, app.derive.to an alias. Cloudflare
+# Public host: the derive.to apex is canonical. Cloudflare
 # auto-creates the DNS records + edge certs. baseUrl falls back to the request
 # origin, so the workers.dev origin keeps serving for smoke tests.
 # NB: must be [[routes]] — a bare `routes = [...]` below a table header belongs to
 # that table and is silently ignored.
 [[routes]]
 pattern = "derive.to"
-custom_domain = true
-
-[[routes]]
-pattern = "app.derive.to"
 custom_domain = true
 
 # The usercontent domain (derive.page): customer pages only, never the app. The apex
