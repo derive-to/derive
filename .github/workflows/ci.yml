@@ -72,11 +72,10 @@ concurrency:
 # `gate` runs unconditionally (if: always()), reads every lane's result, and
 # accepts only success or skipped. It cannot be satisfied by absence.
 #
-# RUNNERS — Ubicloud x64, 8 vCPU for the four working lanes. `gate` is a few
-# seconds of shell, so it takes a GitHub-hosted runner rather than occupying
-# Ubicloud capacity. ARM was TRIED AND REJECTED ON A MEASUREMENT,
-# so please do not re-litigate it without a new one: on ubicloud-standard-8-arm,
-# identical commit, lint 11s -> 24s, typecheck 6s -> 16s, sqlite suite 50s ->
+# The four main jobs use 8 Ubicloud x64 cores. Workerd uses four.
+# The final status check uses two cores. On the same commit, switching
+# from x64 to ubicloud-standard-8-arm slowed down each step.
+# Lint 11s -> 24s, typecheck 6s -> 16s, sqlite suite 50s ->
 # 91s, pg suite 59s -> 94s, d1 4s -> 10s, WALL 94s -> 163s. 1.7x slower for the
 # same money, because this workload is per-core-bound and those cores are weaker.
 #
@@ -198,7 +197,7 @@ jobs:
   # WORKERD — split from `db` so the Postgres run (~110s) is the only thing on its
   # critical path; these two need no Docker and share nothing with it.
   workerd:
-    runs-on: ubuntu-latest # ~50s; free for a public repo, and well inside the Postgres lane's time
+    runs-on: ubicloud-standard-4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -297,7 +296,7 @@ jobs:
   gate:
     if: always()
     needs: [check, tests, db, workerd, images]
-    runs-on: ubuntu-latest
+    runs-on: ubicloud-standard-2
     steps:
       # `contains(needs.*.result, ...)` is GitHub's own reduction over the needs
       # graph. An earlier version of this shelled out and grepped `toJSON(needs)`
