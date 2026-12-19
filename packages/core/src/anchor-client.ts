@@ -10,12 +10,12 @@
  *
  * The frame has an opaque origin, so everything rides postMessage:
  *   frame → host:  select / anchors-resolved / anchor-rects / scroll / position /
- *                  position-restored / position-now / anchor-click / anchor-hover / cursor /
- *                  cursor-tap / cursor-leave / navigate / open-external / esc / present /
+ *                  position-restored / position-now / anchor-click / anchor-hover /
+ *                  navigate / open-external / esc / present /
  *                  edit-state / edit-touch / edit-edits / edit-synced / edit-rebased /
  *                  edit-deleted / edit-save / edit-blocked / edit-image /
  *                  edit-mention-query / edit-mention-key / deck-sniff
- *   host → frame:  anchors / remeasure / focus-anchor / emphasize / scroll-by /
+ *   host → frame:  anchors / remeasure / focus-anchor / emphasize / scroll-to /
  *                  restore-position / position-now / hello / edit-mode / edit-collect / edit-sync /
  *                  edit-rebase / edit-resolve / edit-undo-delete /
  *                  edit-undo / edit-redo / edit-format / edit-mention-insert /
@@ -455,58 +455,6 @@ interface ElReg {
     }, 1000)
   }
 
-  /* -- live cursor: throttled pointer position, DOCUMENT-normalized 0..1 (x by
-        width, y by the full document height, including scroll). The host maps it
-        back against each viewer's own scroll, so a peer's cursor sits where they
-        are IN THE DOCUMENT — not at a fixed screen spot — and glides as you scroll;
-        peers scrolled out of view collapse into an edge indicator. Plus an explicit
-        leave (pointer left the doc / frame blurred / tab hidden) so peers drop us at
-        once, and a tap on click so peers can ripple where we acted. -- */
-  // Last pointer position (viewport px) + whether it's currently over the doc, so a SCROLL
-  // with a still mouse re-broadcasts the cursor at its new document position (the content
-  // under the pointer changed) — otherwise peers freeze our cursor on stale content.
-  let pX = 0
-  let pY = 0
-  let pIn = false
-  const postCursor = (type: "cursor" | "cursor-tap") => {
-    // Over the image viewer the pointer isn't on the page peers see.
-    if (viewer.isOpen()) return
-    const w = window.innerWidth || 1
-    const dh = document.documentElement.scrollHeight || 1
-    // Document-normalized: x by width, y by full doc height (incl. scroll). Each viewer maps
-    // it back against their OWN scroll, so a peer sits where they are in the doc and glides.
-    post({ type, x: pX / w, y: (pY + scrollTop()) / dh })
-  }
-  let cT = 0
-  on(document, "mousemove", (e) => {
-    pX = e.clientX
-    pY = e.clientY
-    pIn = true
-    const n = Date.now()
-    if (n - cT < 40) return
-    cT = n
-    postCursor("cursor")
-  })
-  on(document, "mousedown", (e) => {
-    pX = e.clientX
-    pY = e.clientY
-    pIn = true
-    postCursor("cursor-tap")
-  })
-  document.addEventListener("mouseleave", () => {
-    pIn = false
-    post({ type: "cursor-leave" })
-  })
-  on(window, "blur", () => {
-    pIn = false
-    post({ type: "cursor-leave" })
-  })
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      pIn = false
-      post({ type: "cursor-leave" })
-    }
-  })
   /** THE gate: the editable block the caret is in, or null. Everything that
    *  silences the page reads this and nothing else. */
   const editingCaret = (): HTMLElement | null => {
@@ -2100,7 +2048,7 @@ interface ElReg {
        doc-absolute (scroll-invariant) and change rarely, so this dedupes on tops alone and
        an animating artifact doesn't re-render the host's comment layout every scroll frame.
        docH/viewH/scrollY ride reportScroll, which fires on every scroll/reflow/load, so the
-       host's geometry (peer-cursor Y maps against it) can't go stale even with zero
+       host's geometry stays current even with zero
        comments — the trap when geometry used to piggyback this tops-deduped message. */
     const sig = JSON.stringify(tops)
     if (sig === lastRects) return /* nothing the host pins to changed — skip the re-render */
@@ -2301,9 +2249,6 @@ interface ElReg {
         sTick = 0
         if (elReg.length) positionEls()
         reportScroll()
-        // A still pointer over the doc now hovers different content — re-broadcast so peers
-        // track our cursor down the page, not just on mouse-move.
-        if (pIn) postCursor("cursor")
       })
     },
     true,
@@ -7051,10 +6996,7 @@ interface ElReg {
             )
           : null,
       )
-    else if (d.type === "scroll-by") {
-      releaseHold()
-      window.scrollBy(0, d.dy || 0)
-    } else if (d.type === "scroll-to") {
+    else if (d.type === "scroll-to") {
       releaseHold()
       scrollBack(Number(d.y) || 0)
     } else if (d.type === "position-now") {

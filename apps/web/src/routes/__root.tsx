@@ -18,7 +18,7 @@ import { AgentPushListener } from "../components/chrome/agent-push"
 import { AppShell } from "../components/chrome/app-shell"
 import { BootShell } from "../components/chrome/boot-shell"
 import { Toaster } from "../components/ui/sonner"
-import { AuthProvider, CursorPrefProvider, ThemeProvider } from "../ctx"
+import { AuthProvider, ThemeProvider } from "../ctx"
 import { releaseUnclaimedBootResponses } from "../lib/boot-fetch"
 import { CHROMELESS_EXACT, CHROMELESS_PREFIX, isChromelessPath } from "../lib/chrome-routes"
 import { cacheRestored } from "../lib/persist"
@@ -178,9 +178,7 @@ function RootComponent() {
       <QueryClientProvider client={queryClient}>
         <ThemeProvider>
           <AuthProvider>
-            <CursorPrefProvider>
-              <AppFrame />
-            </CursorPrefProvider>
+            <AppFrame />
             {/* Auto-open on agent push: one app-wide listener on the shared
                 per-user stream (renders nothing). Inside AuthProvider for `me`,
                 inside the router tree for navigation. */}

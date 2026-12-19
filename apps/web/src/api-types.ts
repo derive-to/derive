@@ -6606,45 +6606,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/v1/artifacts/{shortId}/cursor": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Broadcast a live cursor frame to the artifact's other viewers. */
-        post: {
-            parameters: {
-                query?: {
-                    /** @description An anonymous viewer's stable guest token; fixes presence to one row per browser. */
-                    g?: string;
-                };
-                header?: never;
-                path: {
-                    shortId: string;
-                };
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Fanned out (ephemeral; nothing stored). */
-                204: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content?: never;
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/v1/artifacts/{shortId}/view": {
         parameters: {
             query?: never;

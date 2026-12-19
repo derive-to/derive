@@ -25,7 +25,7 @@ describe("preview-config", () => {
   it("unsets DERIVE_SANDBOX_URL so /raw/* — and the injected iframe client — is served by THIS deployment", () => {
     // With the production value inherited, a preview 302s every /raw/* request to
     // raw.derive.page, so the frame runs PRODUCTION's derive-client.js and every
-    // frame-side change under review (anchoring, cursors, decks, inline editing) is
+    // frame-side change under review (anchoring, decks, inline editing) is
     // invisible in the preview built to show it.
     expect(out).not.toMatch(/^DERIVE_SANDBOX_URL = /m)
     expect(out).toContain("DERIVE_SANDBOX_URL intentionally unset for previews")

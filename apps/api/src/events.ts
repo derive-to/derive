@@ -25,7 +25,6 @@ const DOMAIN_EVENTS = [
   // webhook-eligible yet; the version-bump webhook remains the published record.
   "artifact.dynamic.updated",
   "presence",
-  "cursor",
   "notification",
   // An agent pushed to the user's workspace — emitted on the user's `u:<id>`
   // channel so their open tabs can auto-open the artifact. Not webhook-eligible

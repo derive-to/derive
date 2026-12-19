@@ -184,7 +184,7 @@ export const serveContent = async (
    *  serve the document exactly as authored. Never applied to markdown-rendered output,
    *  which is already responsive. */
   reflow = true,
-  /** Inject the anchor client (selection → comment, hover chips, live cursors).
+  /** Inject the anchor client (selection → comment, hover chips).
    *  It only functions embedded in the app viewer — it talks to the host via
    *  parent.postMessage — so standalone serving (vanity/draft hosts, which are
    *  never iframed by the app) passes false: on a top-level page the client's

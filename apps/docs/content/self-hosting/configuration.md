@@ -25,7 +25,7 @@ Pick the tier that matches your scale and infrastructure:
 All tiers run the same codebase. Add `DATABASE_URL` to Lite for Node Basic. Put more
 containers behind a load balancer for Node Scale.
 
-¹ Realtime events for comments, presence, and cursors stay on one Node instance. A single
+¹ Realtime events for comments and presence stay on one Node instance. A single
 container fans out events in-process, but events do not cross containers yet. Use a
 Cloudflare tier when you need cross-instance realtime. Its Durable Objects fan out events
 globally.

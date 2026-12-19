@@ -27,7 +27,7 @@
 // inherits that var verbatim unless it is stripped — so the preview's /raw/* requests,
 // INCLUDING the injected /raw/derive-client.js, are answered by the PRODUCTION deployment.
 // The consequence is silent and expensive: any change to the in-iframe client (comment
-// anchoring, live cursors, the deck protocol, inline editing) is invisible in every preview,
+// anchoring, the deck protocol, inline editing) is invisible in every preview,
 // because the frame is running production's copy. You review a page that is half the branch
 // and half main with nothing on screen saying which half is which.
 //

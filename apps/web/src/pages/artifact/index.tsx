@@ -608,15 +608,10 @@ export function Artifact({ template = false }: { template?: boolean }) {
     [qc, shortId, reloadFrame],
   )
 
-  // Presence, live multiplayer cursors, the SSE stream, and view recording — see
-  // use-artifact-live. The page feeds pointer moves in (from the iframe bridge
-  // below) and reads `viewers` + the `cursorLayer` overlay ref back out.
+  // Presence, live updates, and view recording.
   // onResync closes coverage gaps (hidden tab return, SSE reconnect) silently.
   const live = useArtifactLive({
     shortId,
-    // Our stable presence id: a signed-in user id, else the anon guest id (same one the
-    // facepile uses). The cursor engine keys peers on it so "follow" lines up.
-    selfId: me?.id ?? guestPresenceId(),
     onComment: refetchComments,
     onVersion: onVersionLive,
     onReview,
@@ -629,14 +624,13 @@ export function Artifact({ template = false }: { template?: boolean }) {
   const place = useUrlPlace(shortId)
 
   // The whole postMessage channel with the sandboxed iframe: text selection,
-  // anchor geometry, scroll, deck position, and peer cursors in; highlight
+  // anchor geometry, scroll, and deck position in; highlight
   // anchors + deck/emphasis commands out. See use-artifact-frame.
   const {
     frame,
     presentWrap,
     onFrameLoad,
     post,
-    scrollBy,
     deck,
     deckCmd,
     video,
@@ -662,9 +656,6 @@ export function Artifact({ template = false }: { template?: boolean }) {
     onPosition: place.onPosition,
     hoverThread,
     activeThread,
-    onPointerMove: live.onPointerMove,
-    onPointerLeave: live.onPointerLeave,
-    onTap: live.onTap,
     setHoverThread,
     setActiveThread,
     setPanel,
@@ -746,17 +737,6 @@ export function Artifact({ template = false }: { template?: boolean }) {
     retry: retryDiff,
   } = useVersionDiff(art, shortId, version)
 
-  // Feed our live iframe geometry to the cursor layer, so peers render at their
-  // document position (mapped against our scroll) and scrolled-off peers collapse
-  // into the top/bottom edge indicators. Imperative (setGeom is a ref write) —
-  // geometry changes per scroll frame and must never re-render the page.
-  useEffect(() => subscribeGeom(live.setGeom), [subscribeGeom, live.setGeom])
-
-  // Tell the cursor layer which slide we're viewing, so peers on other slides are
-  // hidden. null on a plain document → everyone shows (no filtering).
-  useEffect(() => {
-    live.setViewSlide(deck?.i ?? null)
-  }, [live.setViewSlide, deck?.i])
   // The slide on screen is the reader's place.
   // biome-ignore lint/correctness/useExhaustiveDependencies: place reads refs; the slide is the trigger.
   useEffect(() => {
@@ -1400,12 +1380,10 @@ export function Artifact({ template = false }: { template?: boolean }) {
       video={video}
       frameRef={frame}
       presentWrapRef={presentWrap}
-      cursor={live.cursor}
       runtimeError={runtimeError}
       runtimeReady={runtimeReady}
       canFixRuntimeError={canPublish}
       viewportWidth={editViewportWidth}
-      onScrollDoc={scrollBy}
       // A frame (re)load while inline editing means the edit session's document is
       // gone — the hook exits and warns rather than letting a later Save silently
       // no-op over discarded edits.
@@ -1570,7 +1548,7 @@ export function Artifact({ template = false }: { template?: boolean }) {
         {/* The workbench bar — full-width now (sidebar-first shell), so the
               comments panel docks BELOW it instead of squeezing it into the
               remaining width. The page owns its toolbar: the artifact title (the
-              Geist content register) on the left, presence/cursors + the header
+              Geist content register) on the left, presence + the header
               actions on the right. shrink-0 keeps the split row below it on the
               min-h-0 flex-1 height chain. */}
         {/* The header stays mounted but hidden in focus mode — unmounting it while
@@ -1600,10 +1578,7 @@ export function Artifact({ template = false }: { template?: boolean }) {
               {art.updated_at ? ` · updated ${ago(art.updated_at)}` : ""}
             </span>
           </div>
-          {/* Collaboration — the presence facepile (rides even the phone header, compact,
-              so multiplayer identity never vanishes on mobile) + the live-stream health
-              cue. Live cursors need no control here: they're on by default, auto-tinted by
-              identity, and opting out lives in the ⋯ menu ("Hide live cursors"). */}
+          {/* Viewer avatars and connection status. */}
           <div className="flex items-center gap-0.5">
             {/* Live-stream health: surfaced ONLY while disconnected, so a dropped connection
                 reads as "reconnecting" instead of a silently-frozen collaborative view.

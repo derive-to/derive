@@ -164,9 +164,7 @@ namespace_id = "1002"
   limit = 120
   period = 60
 
-# Ephemeral cursor/presence fan-out must not consume the edit budget. A pointer
-# sends ~22 frames/sec; 300/sec accommodates a group sharing an IP. The short
-# window bounds runaway broadcasts without leaving collaboration blocked a minute.
+# Presence heartbeats have a separate budget for viewers sharing an IP.
 [[ratelimits]]
 name = "RL_REALTIME"
 namespace_id = "1009"

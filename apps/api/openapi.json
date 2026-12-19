@@ -88,7 +88,7 @@
     },
     {
       "name": "Realtime",
-      "description": "Live presence and cursor sharing on an artifact."
+      "description": "Live viewer presence on an artifact."
     },
     {
       "name": "Analytics",
@@ -12804,39 +12804,6 @@
                 }
               }
             }
-          }
-        }
-      }
-    },
-    "/v1/artifacts/{shortId}/cursor": {
-      "post": {
-        "tags": [
-          "Realtime"
-        ],
-        "summary": "Broadcast a live cursor frame to the artifact's other viewers.",
-        "parameters": [
-          {
-            "schema": {
-              "type": "string"
-            },
-            "required": true,
-            "name": "shortId",
-            "in": "path"
-          },
-          {
-            "schema": {
-              "type": "string",
-              "description": "An anonymous viewer's stable guest token; fixes presence to one row per browser."
-            },
-            "required": false,
-            "description": "An anonymous viewer's stable guest token; fixes presence to one row per browser.",
-            "name": "g",
-            "in": "query"
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Fanned out (ephemeral; nothing stored)."
           }
         }
       }

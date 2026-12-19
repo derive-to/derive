@@ -1,8 +1,8 @@
 import { STORAGE_KEYS } from "./storage-keys"
 
 // A stable, per-browser anonymous identity for realtime presence — generated once, kept in
-// localStorage, and sent EXPLICITLY on every realtime call (the SSE connect `?g=`, the
-// presence heartbeat, and cursor frames). This is the SOTA model (PartyKit/Liveblocks: the
+// localStorage, and sent EXPLICITLY on every realtime call (the SSE connect `?g=` and the
+// presence heartbeat). This is the SOTA model (PartyKit/Liveblocks: the
 // client fixes its own connection identity): because one browser carries ONE token across
 // all of a page's concurrent requests, an anonymous viewer can never fan out into several
 // phantom "viewing now" rows — which a server-minted cookie, set on one request but not yet
