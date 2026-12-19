@@ -5,7 +5,6 @@
 export const STORAGE_KEYS = {
   taskDraft: "derive.task.draft.",
   theme: "derive_theme",
-  cursorPref: "derive.cursor.pref",
   commentsPanel: "derive.comments.panel",
   navCollapsed: "derive.nav.collapsed",
   // A per-browser, NON-authoritative hint of the last resolved session's signed-in

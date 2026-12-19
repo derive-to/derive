@@ -1,10 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest"
 import { anonApp, as, json, makeAuthedApp, publishAs, type TestUser } from "./helpers"
 
-// An anonymous visitor (no session, no token) can view a public artifact and send
-// the ephemeral "I'm here" signals — a presence heartbeat and a live cursor. Nothing
-// else: no comments, members, analytics, sharing, or any write. There is
-// no "open" mode that would elevate them.
+// Anonymous viewers can read public artifacts and send presence heartbeats.
 describe("anonymous lockdown (secure instance)", () => {
   const owner: TestUser = { id: "u_own", email: "own@derive.test", name: "Owner One" }
   const { app } = makeAuthedApp("anon-lock", [owner])
@@ -30,13 +27,10 @@ describe("anonymous lockdown (secure instance)", () => {
     ).json()
     const a = (p: string, init?: RequestInit) => app.request(`/v1/artifacts/${short_id}${p}`, init)
 
-    // allowed: read content + the "someone is viewing" signals — a presence
-    // heartbeat and a live cursor (Figma-style viral viewing). Both are ephemeral
-    // and server-named; they are the ONLY things an anonymous caller may do.
+    // Anonymous viewers can read content and appear on the roster.
     expect((await a("")).status).toBe(200)
     expect((await a("/content")).status).toBe(200)
     expect((await a("/presence", json({ name: "Guest" }))).status).toBe(200)
-    expect((await a("/cursor", json({ id: "g", x: 0.5, y: 0.5 }))).status).toBe(204)
 
     // hidden: comments, members, analytics
     expect((await a("/comments")).status).toBe(404)
@@ -84,14 +78,11 @@ describe("anonymous can never write — global lockdown sweep", () => {
     expect((await at("/content")).status).toBe(200) // read content
     expect((await at("/view", json({}))).status).toBe(204) // passive view counter
     expect((await at("/presence", json({}))).status).toBe(200) // "someone is viewing"
-    expect((await at("/cursor", json({ id: "g", x: 0, y: 0 }))).status).toBe(204) // live cursor
-    // leave/tap ride the same /cursor route (a flag, not a new path), so they need
-    // no new anonymous gate — an anon viewer can retire their own cursor.
-    expect((await at("/cursor", json({ id: "g", gone: true, x: 0, y: 0 }))).status).toBe(204)
   })
 
   it("refuses every anonymous mutation across the API", async () => {
     // artifact-scoped writes
+    expect((await at("/cursor", json({ x: 0.5, y: 0.5 }))).status).toBe(403)
     expect((await publishAs(app, "<h1>v2</h1>", {}, {}, shortId)).status).toBe(403)
     expect((await at("/comments", json({ body_md: "x" }))).status).toBe(403)
     expect((await at("/report", json({ reason: "spam" }))).status).toBe(403)

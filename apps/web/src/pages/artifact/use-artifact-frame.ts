@@ -75,9 +75,6 @@ export function useArtifactFrame(p: {
    *  the mouse over its card, so picking a comment (click, or Prev/Next) reads
    *  as a persistent selection, not a hover trick you have to hold. */
   activeThread: string | null
-  onPointerMove: (x: number, y: number, slide?: number) => void
-  onPointerLeave: () => void
-  onTap: (x: number, y: number, slide?: number) => void
   setHoverThread: Dispatch<SetStateAction<string | null>>
   setActiveThread: Dispatch<SetStateAction<string | null>>
   setPanel: Dispatch<SetStateAction<Panel>>
@@ -116,16 +113,7 @@ export function useArtifactFrame(p: {
    *  scroll: the page keeps it in its URL. */
   onPosition?: (at: string) => void
 }) {
-  const {
-    comments,
-    shortId,
-    version,
-    hoverThread,
-    activeThread,
-    onPointerMove,
-    onPointerLeave,
-    onTap,
-  } = p
+  const { comments, shortId, version, hoverThread, activeThread } = p
   const { setHoverThread, setActiveThread, setPanel, onOpenComments, onEsc, onOpenExternal } = p
   const frame = useRef<HTMLIFrameElement>(null)
   const onVisualPinRef = useRef(p.onVisualPin)
@@ -151,8 +139,7 @@ export function useArtifactFrame(p: {
   const [anchorConf, setAnchorConf] = useState<AnchorConf>({})
   const [anchorTops, setAnchorTops] = useState<Record<string, number>>({})
   // The frame's scroll offset + document/visible height. NOT React state: it changes
-  // per scroll frame, and nothing should re-render on scroll — the pin layer, the
-  // selection pill, and the cursor layer all consume it imperatively through
+  // per scroll frame. Comment pins and the selection pill read it through
   // `subscribeGeom` (immediate call with the current value; returns unsubscribe).
   const geomRef = useRef<FrameGeom>({ scrollY: 0, docH: 0, viewH: 0 })
   const geomSubs = useRef(new Set<(g: FrameGeom) => void>())
@@ -180,7 +167,7 @@ export function useArtifactFrame(p: {
   // moved by the client on its behalf.
   const [deck, setDeck] = useState<Deck | null>(null)
   // The deck position read inside the message handler (a stable closure that never
-  // re-subscribes), so selection-capture and cursor-tagging see the CURRENT slide
+  // re-subscribes), so selection capture sees the CURRENT slide
   // rather than the stale value `deck` would be frozen at. Kept in sync below.
   const deckRef = useRef<Deck | null>(null)
   // Older decks name the message type instead of carrying a source field.
@@ -208,11 +195,6 @@ export function useArtifactFrame(p: {
   // is registered once and must reach the CURRENT toggle — hence a ref, the same
   // pattern the page uses for the inline-edit API.
   const presentRef = useRef<() => void>(() => {})
-
-  // Scroll the document by a pixel delta. The comments aside calls this to forward
-  // wheel gestures over the panel into the doc, so scrolling there moves the page
-  // and the pinned cards glide along with their highlights (Google-Docs feel).
-  const scrollBy = useCallback((dy: number) => post({ type: "scroll-by", dy }), [post])
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
@@ -458,12 +440,6 @@ export function useArtifactFrame(p: {
         onOpenComments?.()
         setActiveThread(d.id)
         setPanel((cur) => (cur === "open" ? cur : "open"))
-      } else if (d.type === "cursor" && typeof d.x === "number" && typeof d.y === "number") {
-        onPointerMove(d.x, d.y, deckRef.current?.i)
-      } else if (d.type === "cursor-tap" && typeof d.x === "number" && typeof d.y === "number") {
-        onTap(d.x, d.y, deckRef.current?.i)
-      } else if (d.type === "cursor-leave") {
-        onPointerLeave()
       } else if (d.type === "present") {
         // `p` pressed with focus inside the document. Only a deck can be presented,
         // and only from a read state — mid-edit the mode has its own answer.
@@ -477,9 +453,6 @@ export function useArtifactFrame(p: {
     window.addEventListener("message", onMsg)
     return () => window.removeEventListener("message", onMsg)
   }, [
-    onPointerMove,
-    onPointerLeave,
-    onTap,
     setHoverThread,
     setActiveThread,
     setPanel,
@@ -674,7 +647,6 @@ export function useArtifactFrame(p: {
       for (const msg of held.current.splice(0)) frame.current?.contentWindow?.postMessage(msg, "*")
     },
     post,
-    scrollBy,
     deck,
     deckCmd,
     video,

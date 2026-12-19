@@ -1,8 +1,6 @@
 import type { RefObject } from "react"
 import type { Diff } from "@/api"
 import { Button } from "@/components/ui/button"
-import { CursorLayer } from "./cursors/cursor-layer"
-import type { CursorLayerHandle } from "./cursors/use-live-cursors"
 import type { OrganizerSlide } from "./deck-organizer"
 import { DiffView } from "./diff-view"
 import { DeckBar, VideoBar } from "./rail-deck"
@@ -12,9 +10,7 @@ import type { ArtifactRuntimeError, Deck, Video } from "./types"
 /**
  * The document surface: a past-version banner when off the live version, then the
  * line diff or the matted live render (RenderStage owns the sandboxed iframe + its
- * boot/failure states; the deck bar and live-cursor overlay ride inside the mat).
- * The refs are owned by the page (its anchor/presence/fullscreen effects drive
- * them) and threaded in.
+ * boot/failure states, with deck and video controls inside the mat).
  */
 export function ArtifactDocument({
   shown,
@@ -32,11 +28,9 @@ export function ArtifactDocument({
   video,
   frameRef,
   presentWrapRef,
-  cursor,
   runtimeError,
   runtimeReady = false,
   canFixRuntimeError = false,
-  onScrollDoc,
   onFrameLoad,
   onToggleDiff,
   onRestore,
@@ -82,12 +76,10 @@ export function ArtifactDocument({
   video: Video | null
   frameRef: RefObject<HTMLIFrameElement | null>
   presentWrapRef: RefObject<HTMLDivElement | null>
-  cursor: CursorLayerHandle
   runtimeError?: ArtifactRuntimeError | null
   /** True only after the sandbox runtime observes meaningful rendered content. */
   runtimeReady?: boolean
   canFixRuntimeError?: boolean
-  onScrollDoc: (dy: number) => void
   onFrameLoad: (swapped?: boolean) => void
   onToggleDiff: () => void
   onRestore: () => void
@@ -99,8 +91,7 @@ export function ArtifactDocument({
   onVideoToggle: () => void
   onVideoRestart: () => void
   onVideoSeek: (ms: number) => void
-  /** Present mode is up: the stage is the whole screen and the comment/cursor
-   *  layers step aside. */
+  /** Present mode fills the screen and hides comments. */
   presenting?: boolean
   /** Presenting WITHOUT the Fullscreen API (iOS Safari refuses it outside video) —
    *  the stage lays itself over the viewport instead. */
@@ -232,12 +223,6 @@ export function ArtifactDocument({
                   onPresent={onPresent ?? (() => {})}
                 />
               )}
-              {/* Live peer cursors ease in here, over the framed render (the iframe is
-                  a separate opaque origin — its script forwards pointer moves out via
-                  postMessage). Anon viewers too. Not while presenting: a peer's arrow
-                  sliding across a projected slide is someone else's cursor on your
-                  screen, in front of a room. */}
-              {!presenting && <CursorLayer layer={cursor} onScrollDoc={onScrollDoc} />}
             </>
           }
         />

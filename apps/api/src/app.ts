@@ -391,9 +391,8 @@ export function createApp(deps: AppDeps): Hono {
     const realtimeLimiter = ipRateLimit(rateLimiters.realtime)
     app.use("/v1/*", (c, next) => {
       if (c.req.method === "GET" || c.req.method === "HEAD") return next()
-      // Mouse movement and presence are ephemeral broadcasts, not persistent edits.
-      // Their normal cadence must never exhaust the budget for sharing or publishing.
-      if (c.req.method === "POST" && /^\/v1\/artifacts\/[^/]+\/(cursor|presence)$/.test(c.req.path))
+      // Presence heartbeats have a separate budget from sharing and publishing.
+      if (c.req.method === "POST" && /^\/v1\/artifacts\/[^/]+\/presence$/.test(c.req.path))
         return realtimeLimiter(c, next)
       return writeLimiter(c, next)
     })
@@ -470,19 +469,16 @@ export function createApp(deps: AppDeps): Hono {
 
   // ---- Hard anonymous lockdown ------------------------------------------
   // An anonymous caller (no signed-in session, no agent, no static token) may
-  // only READ and signal that they're viewing — the Google-Docs/Figma "someone
-  // is here" experience (presence, view count, and a live cursor). Every other
+  // only read and signal that they're viewing (presence and view count). Every other
   // mutation is refused here, at the door, before any route runs: one structural
   // gate, so a newly added mutating route can never accidentally be exposed to
   // anonymous callers. The per-route role checks still apply on top (defense in
   // depth). Auth lives under /api/auth and reads (GET/HEAD) are untouched;
-  // OPTIONS preflights pass through to CORS. All three allowed actions are
-  // ephemeral and identity-safe (the server, not the client, names the viewer).
+  // OPTIONS preflights pass through to CORS. The server names the viewer.
   const ANON_WRITE_ALLOW = [
     /^\/v1\/ortam\/connect$/, // Expiring pairing request. Only direct human approval authorizes it.
     /^\/v1\/ortam\/agents\/[^/]+\/pull$/, // Dedicated host bearer checked in the runner route.
     /^\/v1\/artifacts\/[^/]+\/presence$/, // ephemeral "I'm viewing" heartbeat
-    /^\/v1\/artifacts\/[^/]+\/cursor$/, // ephemeral live cursor (viral viewing)
     /^\/v1\/artifacts\/[^/]+\/view$/, // de-duped, anonymous-safe view counter
     /^\/v1\/artifacts\/[^/]+\/unlock$/, // password unlock — the password is the gate
     /^\/v1\/collections\/[^/]+\/unlock$/, // collection password unlock — password is the gate
@@ -653,7 +649,7 @@ export function createApp(deps: AppDeps): Hono {
         name: "OAuth",
         description: "OAuth 2.1 authorization-server endpoints and sign-in capabilities.",
       },
-      { name: "Realtime", description: "Live presence and cursor sharing on an artifact." },
+      { name: "Realtime", description: "Live viewer presence on an artifact." },
       { name: "Analytics", description: "Aggregate view statistics for an artifact." },
       { name: "Moderation", description: "Abuse reports and takedown / reinstate actions." },
       { name: "Vitals", description: "Client-reported web-vitals ingestion." },

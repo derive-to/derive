@@ -31,10 +31,8 @@ const WEB_SRC = join(process.cwd(), "apps/web/src")
 const REGISTER = "lib/interaction.ts"
 
 // Rule C exemptions — timings that aren't UI state and shouldn't be pulled toward
-// it. Remote-cursor smoothing is paced by network sampling, and a progress bar eases
-// between percentages rather than between states.
+// it. A progress bar eases between percentages rather than between states.
 const RAW_DURATION_OK = new Set([
-  "pages/artifact/cursors/cursor-layer.tsx",
   "pages/settings/github-repo-row.tsx",
   "components/chrome/sync-chip.tsx",
 ])

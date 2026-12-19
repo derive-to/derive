@@ -132,10 +132,7 @@
    * `move` is for something that physically travels a distance you can see: the
    * rail collapsing from 16rem to 3rem. Snapping that is disorienting, so it keeps
    * the longer duration deliberately. Two numbers, each with a reason; if a third
-   * is ever needed it belongs here with its own.
-   *
-   * Remote-cursor interpolation is NOT motion in this sense — it's smoothing over
-   * network samples, and it sets its own timing (pages/artifact/cursors). */
+   * is ever needed it belongs here with its own. */
   --transition-duration-state: 100ms;
   --transition-duration-move: 200ms;
 }
@@ -390,18 +387,6 @@
   }
   [data-boot="bare"] [data-slot="boot-mark"] {
     display: block;
-  }
-}
-
-/* A peer's click ripple on the live-cursor overlay (see cursor-layer.tsx RippleDot). */
-@keyframes derive-cursor-ripple {
-  from {
-    opacity: 0.55;
-    transform: translate(-50%, -50%) scale(0.4);
-  }
-  to {
-    opacity: 0;
-    transform: translate(-50%, -50%) scale(1.9);
   }
 }
 

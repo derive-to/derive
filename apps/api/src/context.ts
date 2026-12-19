@@ -1362,8 +1362,8 @@ export function buildContext(input: AppDeps) {
   }
 
   // The PRESENCE identity for an anonymous viewer, taken from a stable token the CLIENT
-  // carries (localStorage) and echoes on every realtime call — the SSE stream (`?g=`), the
-  // heartbeat, and cursor frames. Fixing identity client-side (the PartyKit/Liveblocks
+  // carries (localStorage) and echoes on every realtime call — the SSE stream (`?g=`) and the
+  // heartbeat. Fixing identity client-side (the PartyKit/Liveblocks
   // model) is what keeps one browser to ONE presence row: all of a page's concurrent
   // realtime requests carry the same token, so there is no cookie set-and-read race to fan
   // a single tab out into several phantom viewers. NON-authoritative and used only for the

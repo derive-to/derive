@@ -5,7 +5,7 @@ import { streamSSE } from "hono/streaming"
 import type { BlankEnv } from "hono/types"
 import { CONFIRM_READ_MS, type Viewer } from "../bus"
 import type { AppContext } from "../context"
-import { anonName, bail, readJson } from "../lib/http"
+import { anonName, bail } from "../lib/http"
 
 /** Live updates per artifact (SSE) + ephemeral presence (who's viewing now). The
  *  Viewer response schema is the single source for the web client's type; the SSE
@@ -31,7 +31,7 @@ export const realtimeRoutes = (ctx: AppContext) => {
     .openapi("Viewer")
 
   // The anonymous viewer's stable guest token (see guestViewerId). Declared on the
-  // contract routes below so it's visible in the OpenAPI spec + generated types; the SSE
+  // heartbeat route below so it's visible in the OpenAPI spec + generated types; the SSE
   // `/events` route reads the same param but is a plain route (streams can't be contract
   // JSON). Signed-in callers are resolved from their session and ignore it.
   const GuestQuery = z.object({
@@ -139,63 +139,6 @@ export const realtimeRoutes = (ctx: AppContext) => {
         .catch(() => {})
       bus.publish(artifact.id, { type: "presence", viewers })
       return c.json({ viewers })
-    },
-  )
-
-  // Live cursor: a viewer's pointer position (viewport-normalized 0..1) fanned out
-  // to everyone else on the artifact. Ephemeral — never stored, never webhooked.
-  app.openapi(
-    createRoute({
-      method: "post",
-      path: "/v1/artifacts/{shortId}/cursor",
-      tags: ["Realtime"],
-      summary: "Broadcast a live cursor frame to the artifact's other viewers.",
-      request: { params: z.object({ shortId: z.string() }), query: GuestQuery },
-      responses: { 204: { description: "Fanned out (ephemeral; nothing stored)." } },
-    }),
-    async (c) => {
-      const artifact = await requireArtifact(c, "read")
-      if (artifact instanceof Response) return bail(artifact)
-      const body = await readJson(
-        c,
-        z.object({
-          // id/name are accepted for back-compat but IGNORED — identity is server-stamped
-          // from the presence identity below (so it can't be forged). A peer's color isn't
-          // on the wire at all: the receiver derives it from `name` (the same identity tint
-          // as their avatar). Older clients may still send color/kind/emoji; zod strips them.
-          id: z.string().min(1).max(64).optional(),
-          name: z.string().max(80).optional(),
-          gone: z.boolean().optional(),
-          tap: z.boolean().optional(),
-          slide: z.number().int().min(0).optional(),
-          x: z.number(),
-          y: z.number(),
-        }),
-      )
-      if (body instanceof Response) return bail(body)
-      const clamp = (n: number) => (n < 0 ? 0 : n > 1 ? 1 : n)
-      // Identity is server-derived to EXACTLY match presence (see deriveViewer): a signed-in
-      // user by their id + @handle, an anonymous viewer by their guest id + friendly handle.
-      // The id is the presence id — not the client-supplied `body.id` — so a cursor and its
-      // facepile row are one identity (and the @handle, not a private name, rides the wire).
-      // Computed cheaply here (no role/actor work) because cursor frames are high-frequency.
-      const me = await currentUser(c)
-      const gid = guestViewerId(c)
-      const id = me?.id ?? gid
-      // A person's display name, the byline every other surface uses — the facepile and
-      // cursor flags sit beside the activity rail, and must not call the same person "@ada".
-      const name = me ? (me.name ?? me.username ?? "someone") : anonName(gid)
-      bus.publish(artifact.id, {
-        type: "cursor",
-        id,
-        name,
-        gone: body.gone === true ? true : undefined,
-        tap: body.tap === true ? true : undefined,
-        slide: body.slide,
-        x: clamp(body.x),
-        y: clamp(body.y),
-      })
-      return c.body(null, 204)
     },
   )
 

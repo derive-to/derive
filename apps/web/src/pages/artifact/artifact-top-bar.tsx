@@ -1,4 +1,4 @@
-import { Download, Maximize2, MousePointer2Off } from "lucide-react"
+import { Download, Maximize2 } from "lucide-react"
 import { useState } from "react"
 import type { CollectionGrant, LinkRole, Listed, Role, WorkspaceAccess } from "@/api"
 import { Icon } from "@/components/icons"
@@ -6,13 +6,11 @@ import { CollectionsDialog } from "@/components/shared/organize-dialogs"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { useCursorPref } from "@/ctx"
 import { cn } from "@/lib/utils"
 import { MoveToWorkspaceDialog, ReportDialog, StarButton } from "./header-actions"
 import { ShareButton } from "./share-dialog"
@@ -93,7 +91,6 @@ export function ArtifactTopBar(props: {
   onCopy: () => void
 }) {
   const { shortId, isGuest } = props
-  const { pref: cursorPref, setPref: setCursorPref } = useCursorPref()
   const [reportOpen, setReportOpen] = useState(false)
   const [collectionsOpen, setCollectionsOpen] = useState(false)
   const [moveOpen, setMoveOpen] = useState(false)
@@ -175,16 +172,6 @@ export function ArtifactTopBar(props: {
                 <Icon name="derive" size={16} /> Create from this
               </DropdownMenuItem>
             )}
-            {/* Opt out of the live-cursor layer: peers vanish and yours stops broadcasting.
-                Kept open on toggle so the state reads back; the preference persists per-browser. */}
-            <DropdownMenuCheckboxItem
-              data-testid="cursor-hide"
-              checked={cursorPref.hidden}
-              onCheckedChange={(hidden) => setCursorPref({ hidden })}
-              onSelect={(e) => e.preventDefault()}
-            >
-              <MousePointer2Off className="size-4" aria-hidden /> Hide live cursors
-            </DropdownMenuCheckboxItem>
             {!isGuest && <DropdownMenuSeparator />}
 
             {/* Organize — opens as a dialog. */}

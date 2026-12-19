@@ -28,7 +28,7 @@ const BOOT_TIMEOUT_MS = 15_000
  * border. Boot + failure are explicit states rendered inside so geometry never jumps.
  *
  * The frame/wrapper refs are owned by the page (the postMessage bridge + fullscreen
- * drive them) and passed in. `overlays` (deck bar, cursor layer) mount inside.
+ * drive them) and passed in. `overlays` (deck or video bar) mount inside.
  */
 
 /** What the Updated cue remembers between renders: which document, at which version. */
@@ -184,7 +184,7 @@ export function RenderStage({
   viewportWidth?: number
   /** A strip above the render (the past-version banner). */
   banner?: ReactNode
-  /** Absolutely-positioned children inside the render (deck bar, cursor overlay). */
+  /** Absolutely-positioned children inside the render (deck or video bar). */
   overlays?: ReactNode
   /** Present mode without the Fullscreen API — the stage covers the viewport itself. */
   overlay?: boolean

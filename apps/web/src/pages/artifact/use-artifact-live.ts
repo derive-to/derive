@@ -3,25 +3,15 @@ import { API_BASE, api, type Viewer } from "@/api"
 import { guestQuery } from "@/lib/guest-id"
 import { useOnline } from "@/lib/use-online"
 import { usePageVisible } from "@/lib/use-page-visible"
-import { useLiveCursors } from "./cursors/use-live-cursors"
 
 /**
  * Everything realtime on the artifact page, kept out of the page component:
  *  - presence ("who's viewing" — anon shows as a server handle), heartbeated;
- *  - live multiplayer cursors — delegated to {@link useLiveCursors}, which owns
- *    the overlay, the smooth motion, and the focus/idle/leave behaviour; here we
- *    just feed it the cursor frames off the shared SSE stream;
  *  - the SSE stream that refetches comments + reloads on a new version;
  *  - one view record per open.
- *
- * The page feeds pointer moves/leave/tap in (from the iframe message bridge) and
- * reads `viewers` + the `cursor` overlay handle back out.
  */
 export function useArtifactLive(opts: {
   shortId: string
-  /** This viewer's stable presence id (a user id, or the anon guest id) — the cursor engine
-   *  keys peers on it (one identity per browser) and ignores our own echoed frames. */
-  selfId: string
   onComment: () => void
   /** A new version landed live, with its number when the event carried one — the
    *  page refetches AND may cue the user (toast / mid-edit warning). */
@@ -40,8 +30,7 @@ export function useArtifactLive(opts: {
    *  were never replayed, so refetch silently instead of trusting the cache. */
   onResync?: () => void
 }) {
-  const { shortId, selfId, onComment, onVersion, onReview, onSharedState, onDynamic, onResync } =
-    opts
+  const { shortId, onComment, onVersion, onReview, onSharedState, onDynamic, onResync } = opts
   const [viewers, setViewers] = useState<Viewer[]>([])
   // The live-stream "reconnecting" cue: `connected` is false whenever the browser is offline OR
   // the stream isn't confirmed live — so a dropped connection reads as reconnecting instead of a
@@ -57,12 +46,9 @@ export function useArtifactLive(opts: {
   // the first stream is the mount itself (the loader/query just fetched; nothing
   // to catch up on); every later "ready" means a gap just closed.
   const everConnected = useRef(false)
-  const cursors = useLiveCursors(shortId, selfId)
-  const { paintFrame } = cursors
   const visible = usePageVisible()
 
-  // The live stream: comment churn + new versions refetch/reload; presence and peer cursors
-  // paint directly. Gated on `online` as well as `visible`, so it RE-ESTABLISHES the moment the
+  // Presence updates the roster directly. Re-establish the stream the moment the
   // browser returns online (the idiomatic reconnect — the effect just re-runs when its `online`
   // dep flips; native EventSource is documented not to auto-reconnect reliably across that
   // cycle). Also closed while the tab is hidden (reopened on focus) so a backgrounded tab
@@ -148,26 +134,8 @@ export function useArtifactLive(opts: {
         /* ignore malformed frames */
       }
     })
-    ev.addEventListener("cursor", (e) => {
-      try {
-        paintFrame(JSON.parse((e as MessageEvent).data))
-      } catch {
-        /* ignore malformed frames */
-      }
-    })
     return () => ev.close()
-  }, [
-    shortId,
-    onComment,
-    onVersion,
-    onReview,
-    onSharedState,
-    onDynamic,
-    onResync,
-    paintFrame,
-    visible,
-    online,
-  ])
+  }, [shortId, onComment, onVersion, onReview, onSharedState, onDynamic, onResync, visible, online])
 
   // Announce we're viewing (anon shows up by their server handle — Google-Docs
   // style) and keep the heartbeat alive (TTL 45s). Paused while the tab is
@@ -193,14 +161,5 @@ export function useArtifactLive(opts: {
     api.recordView(shortId).catch(() => {})
   }, [shortId])
 
-  return {
-    viewers,
-    connected,
-    onPointerMove: cursors.onPointerMove,
-    onPointerLeave: cursors.onPointerLeave,
-    onTap: cursors.onTap,
-    setGeom: cursors.setGeom,
-    setViewSlide: cursors.setViewSlide,
-    cursor: cursors.layer,
-  }
+  return { viewers, connected }
 }
