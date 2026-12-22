@@ -14,7 +14,7 @@ metadata:
 # Hardening Derive
 
 Design what the code would be on day one with today's requirements, then converge on it in a few
-big, verified moves. One PR per wave; each wave ends with an `eng-audit` of what it touched.
+big, verified moves. One PR per wave; each wave ends with an `eng-benchmark` of what it touched.
 
 ## The properties
 
@@ -51,6 +51,6 @@ big, verified moves. One PR per wave; each wave ends with an `eng-audit` of what
    lease that expires mid-run, a retry after a lost reply) and see it fail on today's code. Fix,
    and see it pass on SQLite and Postgres.
 4. Make owners and tables, migrate the callers, delete the copies.
-5. Scoped tests for what changed; CI runs the rest. Run `eng-audit` on the wave.
+5. Scoped tests for what changed; CI runs the rest. Run `eng-benchmark` on the wave.
 6. Report in the PR: the walk before and after, owners made, paths deleted, tests and guardrails
    added, what was not checked and why.

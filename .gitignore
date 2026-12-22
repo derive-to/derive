@@ -88,5 +88,5 @@ apps/docs/public/
 # biome scans the working tree and fails `pnpm run ci` on its generated JSON.
 .ua/
 
-# Audit scratch and reports (full-audit and the area audits)
+# Audit scratch and reports (benchmarks and the area audits)
 .audit/
