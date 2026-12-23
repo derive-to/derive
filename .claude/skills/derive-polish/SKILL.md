@@ -37,7 +37,8 @@ Reuse their components. A second way to show the same kind of thing is a defect.
 7. **Light and dark both pass**, and the screen works at 390px wide with no horizontal scroll.
 8. **Every interactive control keeps a `data-testid`** (`pnpm lint:testids`).
 9. **Copy:** buttons are verbs, sentences end with a period, no emojis, no jargon the person
-   didn't type (say "New commits", not `synchronize`).
+   didn't type (say "New commits", not `synchronize`). The visual over text rule is in the
+   [UX audit](../../../.agents/skills/ux-audit/SKILL.md).
 
 ## The loop
 
@@ -51,20 +52,20 @@ Reuse their components. A second way to show the same kind of thing is a defect.
    machine allows (Aside `aside repl` here). Never grade from code alone.
 4. **Screenshot every scenario** in light and dark, desktop and narrow, and save them with
    the change (PR body or a Derive page).
-5. **Grade with the rubric below. Fix and reshoot until it scores 90 or more** with every
-   hard gate passing. Stop each pass, look at the screenshots, and name what a careful
+5. **Score with the [UX audit](../../../.agents/skills/ux-audit/SKILL.md). Fix and reshoot until
+   it reaches the audit's bar** with every hard gate passing. Stop each pass, look at the screenshots, and name what a careful
    designer would still change.
 
-## Rubric (100)
+## What to look for
 
-| Area | Points | What full marks looks like |
-|---|---|---|
-| Hierarchy | 20 | One thing to read first; label, value, then explanation; nothing competes with the primary action |
-| Rhythm and density | 15 | Even gaps from the spacing scale; aligned baselines and left edges; no orphan lines or ragged rows |
-| Consistency | 15 | Same components and grammar as the reference surfaces; same words for the same things |
-| Copy | 15 | Plain verbs, sentences that explain why, human names for machine values, no truncation that hides meaning |
-| States | 15 | Every scenario in the map is designed and shown, including errors and setup-needed |
-| Craft | 10 | Focus rings, tabular numbers, icon sizes from the three steps, instant color changes, `active:translate-y-px` |
-| Mobile and dark | 10 | 390px and dark mode read as designed, not as leftovers |
+The UX audit owns the score. Check these while you build.
 
-Report the grade as a table with one line per area: the score and the single biggest fix left.
+| Area | What good looks like |
+|---|---|
+| Hierarchy | One thing to read first; label, then value; nothing competes with the primary action |
+| Rhythm and density | Even gaps from the spacing scale; aligned baselines and left edges; no orphan lines or ragged rows |
+| Consistency | Same components and grammar as the reference surfaces; same words for the same things |
+| Copy | Plain verbs, text only where the look cannot say it, human names for machine values, no truncation that hides meaning |
+| States | Every scenario in the map is designed and shown, including errors and setup-needed |
+| Craft | Focus rings, tabular numbers, icon sizes from the three steps, instant color changes, `active:translate-y-px` |
+| Mobile and dark | 390px and dark mode read as designed, not as leftovers |

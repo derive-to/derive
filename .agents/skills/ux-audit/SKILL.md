@@ -43,7 +43,13 @@ screen, theme, size and case (`artifact-dark-375-rtl-title.png`). Stop every ser
    click is a deduction. A role that can do more than it should is a blocker.
 3. **States.** Empty library, a render still running, a failed render, a stale version open
    while a new one lands, offline, no access, deleted, a very large bundle, a broken asset: each
-   says what happened and what to do.
+   is clear at a glance, with a few words only where the look cannot say it (why it failed, what to do).
+   **Prefer visual over text.** A UI should explain itself through layout, shape, color, icons,
+   motion and familiar controls. Text that repeats what the look already says usually goes, such
+   as "Removed because…" beside a struck line, a sentence under a control, or a banner that
+   narrates a click. This is a judgment call, not a ban. Keep text where a person would choose
+   wrong or get stuck without it. Do not ask for more text when a look, a control or a hover can
+   do the job. Accessible names stay.
 4. **Speed felt.** Navigation is instant, writes are optimistic with an honest rollback, nothing
    shifts as it loads.
 5. **Colour.** Compute contrast for every token pair drawn, both themes, with
