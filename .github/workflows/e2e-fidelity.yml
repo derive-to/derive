@@ -27,6 +27,7 @@ on:
       - "apps/api/package.json"
       - "apps/web/e2e/render-fidelity/**"
       - "apps/web/playwright.config.ts"
+      - "apps/web/vite.config.ts"
 
 permissions:
   contents: read
