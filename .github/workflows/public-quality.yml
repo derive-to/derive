@@ -14,7 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Not on a pull request, unless it has the full-ci label (see ci.yml).
   accessibility:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubicloud-standard-4
     timeout-minutes: 15
     steps:

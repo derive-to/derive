@@ -19,6 +19,11 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
 # ---------------------------------------------------------------------------
+# A PULL REQUEST RUNS THE `check` LANE ONLY: lint, types and the web build. The other lanes run
+# on main, where the deploy waits for `gate`, and on manual dispatch. Add the full-ci label
+# before pushing to run them on a pull request. To make the large lanes faster, set the
+# repository variable CI_RUNNER_LARGE (ubicloud-standard-16 or ubicloud-standard-30).
+#
 # FOUR LANES BEHIND ONE GATE. What a PR waits on is the LONGEST job, never the
 # total, so the only question that matters is whether independent work is
 # allowed to overlap.
@@ -53,7 +58,7 @@ concurrency:
 #   db        postgres + D1 + workerd                          ~129s
 #   images    self-host image, runner image                    ~123s
 #
-# The PR now waits for the slowest of four (~129s), not the sum of two (~258s).
+# A full run waits for the slowest of four (~129s), not the sum of two (~258s).
 #
 # THE REQUIRED CHECK IS `gate`, AND THAT IS LOAD-BEARING. GitHub's rule is that
 # "a job that is skipped will report its status as Success. It will not prevent a
@@ -62,12 +67,9 @@ concurrency:
 # job-level `if:` — a deleted gate wearing a green tick, with nothing failing to
 # say so.
 #
-# Today none of these four carries one: `images` gates its two builds per STEP,
-# so the job itself always runs and always reports. But "always runs" is a
-# property someone will reasonably optimize away — skipping the VM entirely when
-# no image can be affected is the obvious next saving — and the failure mode of
-# doing that is silent. Routing branch protection through `gate` makes that
-# change safe in advance, and collapses four required contexts into one.
+# Three of these four carry one: they skip on a pull request. Routing branch
+# protection through `gate` keeps that safe, and collapses four required
+# contexts into one.
 #
 # `gate` runs unconditionally (if: always()), reads every lane's result, and
 # accepts only success or skipped. It cannot be satisfied by absence.
@@ -90,7 +92,7 @@ jobs:
   # build, which lands here rather than on `db` because this lane is the lightest
   # and the build is path gated anyway.
   check:
-    runs-on: ubicloud-standard-8
+    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubicloud-standard-8' }}
     # Exposed so `deploy-docs` can decide whether it has anything to do. This lane
     # already computes the filter for its own web build, so the answer is free.
     outputs:
@@ -167,7 +169,8 @@ jobs:
   # it was two thirds of that lane and shares nothing with the static analysis
   # around it. No coverage thresholds; see apps/api/vitest.config.ts.
   tests:
-    runs-on: ubicloud-standard-8
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubicloud-standard-8' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -184,7 +187,8 @@ jobs:
   # real Cloudflare D1 inside workerd via Miniflare — the only place src/d1.ts
   # runs, and the edge tier runs on it.
   db:
-    runs-on: ubicloud-standard-8
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubicloud-standard-8' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/setup
@@ -197,6 +201,7 @@ jobs:
   # WORKERD — split from `db` so the Postgres run (~110s) is the only thing on its
   # critical path; these two need no Docker and share nothing with it.
   workerd:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
     runs-on: ubicloud-standard-4
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -222,7 +227,8 @@ jobs:
   # The two images build as two parallel jobs (a matrix): they share no layers,
   # and the self-host build (~100s) no longer waits behind the runner one.
   images:
-    runs-on: ubicloud-standard-8
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'full-ci')
+    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubicloud-standard-8' }}
     strategy:
       fail-fast: false
       matrix:
