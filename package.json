@@ -28,6 +28,10 @@
       "js-yaml": "^4.3.2",
       "cross-spawn": "^7.1.0",
       "css-what": "^8.1.0",
+      "css-select": "^7.0.0",
+      "es-toolkit": "^1.53.1",
+      "hast-util-from-html": "^2.1.0",
+      "hast-util-raw": "^9.2.2",
       "minimatch": ">=11.0.10",
       "sharp": ">=0.35.5",
       "shell-quote": ">=1.11.0",
@@ -62,7 +66,7 @@
     "patchedDependencies": {
       "knip@6.16.1": "patches/knip@6.16.1.patch",
       "http-cache-semantics@4.3.0": "patches/http-cache-semantics@4.3.0.patch",
-      "@better-auth/oauth-provider@1.7.13": "patches/@better-auth__oauth-provider@1.7.13.patch"
+      "@better-auth/oauth-provider@1.7.16": "patches/@better-auth__oauth-provider@1.7.16.patch"
     }
   },
   "scripts": {
