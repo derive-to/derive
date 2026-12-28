@@ -7,7 +7,7 @@
 # DERIVE_TOKEN, RUNNER_MODEL / RUNNER_TIMEOUT_MS / RUNNER_POLL_MS, GH_TOKEN (gh), plus
 # whatever the agent's tools expect. Each job's model account comes from the API; no model
 # key is baked in. See runner.compose.example.yml.
-FROM node:24-slim@sha256:3638d9a6fe4030bd716be989438248074489337ba3275657f93595428be4fc03
+FROM node:26-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 
 # git: repo pointers clone at boot. python3 + gh: what context manifests most
 # commonly shell out to (doctor checks both, warn-only). uv: the launcher
