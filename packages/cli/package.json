@@ -62,7 +62,7 @@
     "test:coverage": "vitest run"
   },
   "dependencies": {
-    "fflate": "^0.8.2",
+    "fflate": "^0.8.4",
     "proper-lockfile": "4.1.2"
   },
   "devDependencies": {
